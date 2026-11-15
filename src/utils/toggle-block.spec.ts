@@ -626,3 +626,228 @@ describe("nesting inside an empty pair of another style", () => {
         },
     );
 });
+
+describe("a single-character style inside a doubled pair", () => {
+    it.each<[string, string, number, number | undefined, string, BlockMatch]>([
+        [
+            "cursor after the content",
+            "**a *x* b**",
+            6,
+            undefined,
+            "*",
+            { from: 4, to: 7, content: "x" },
+        ],
+        [
+            "cursor before the closing marker",
+            "**a *x* b**",
+            7,
+            undefined,
+            "*",
+            { from: 4, to: 7, content: "x" },
+        ],
+        ["selection of the content", "**a *x* b**", 5, 6, "*", { from: 4, to: 7, content: "x" }],
+        [
+            "inside bold and strikethrough",
+            "**~~*x*~~**",
+            6,
+            undefined,
+            "*",
+            { from: 4, to: 7, content: "x" },
+        ],
+        [
+            "two-character content, cursor in the middle",
+            "**a *xy* b**",
+            6,
+            undefined,
+            "*",
+            { from: 4, to: 8, content: "xy" },
+        ],
+        [
+            "two-character content, cursor at the end",
+            "**a *xy* b**",
+            7,
+            undefined,
+            "*",
+            { from: 4, to: 8, content: "xy" },
+        ],
+        ["underscore", "__a _x_ b__", 6, undefined, "_", { from: 4, to: 7, content: "x" }],
+        [
+            "underscore inside strikethrough",
+            "__~~_x_~~__",
+            6,
+            undefined,
+            "_",
+            { from: 4, to: 7, content: "x" },
+        ],
+        [
+            "italic pair before the bold",
+            "*y* **a *x* b**",
+            10,
+            undefined,
+            "*",
+            { from: 8, to: 11, content: "x" },
+        ],
+        [
+            "italic pair after the bold",
+            "**a *x* b** and *y*",
+            6,
+            undefined,
+            "*",
+            { from: 4, to: 7, content: "x" },
+        ],
+    ])(
+        "must read the style as active (%s)",
+        (_name, document, anchor, head, characters, expected) => {
+            expect.assertions(1);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, characters)).toEqual(expected);
+        },
+    );
+
+    it.each<[string, string, number, string, string, number, number]>([
+        ["italic in bold", "**a *x* b**", 6, "*", "**a x b**", 4, 5],
+        ["italic in bold and strikethrough", "**~~*x*~~**", 6, "*", "**~~x~~**", 4, 5],
+        ["two-character content", "**a *xy* b**", 6, "*", "**a xy b**", 4, 6],
+        ["underscore in underscore bold", "__a _x_ b__", 6, "_", "__a x b__", 4, 5],
+        ["underscore in strikethrough", "__~~_x_~~__", 6, "_", "__~~x~~__", 4, 5],
+    ])(
+        "must remove only the single-character pair (%s)",
+        (_name, document, anchor, characters, expectedDoc, expectedFrom, expectedTo) => {
+            expect.assertions(3);
+
+            const editor = getEditor(document, { anchor });
+            toggleBlock(editor, characters);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.main.from).toBe(expectedFrom);
+            expect(editor.state.selection.main.to).toBe(expectedTo);
+        },
+    );
+
+    it("must toggle off and back on", () => {
+        expect.assertions(8);
+
+        const editor = getEditor("**a *x* b**", { anchor: 6 });
+        toggleBlock(editor, "*");
+        expect(editor.state.doc.toString()).toBe("**a x b**");
+        expect(editor.state.selection.main.from).toBe(4);
+        expect(editor.state.selection.main.to).toBe(5);
+        expect(checkBlock(editor, "*")).toBeNull();
+
+        toggleBlock(editor, "*");
+        expect(editor.state.doc.toString()).toBe("**a *x* b**");
+        expect(editor.state.selection.main.from).toBe(4);
+        expect(editor.state.selection.main.to).toBe(7);
+        expect(checkBlock(editor, "*")).toEqual({ from: 4, to: 7, content: "x" });
+    });
+
+    it.each<[string, string, number, string, string, number]>([
+        ["italic in strikethrough in bold", "**~~**~~**", 5, "*", "**~~~~**", 4],
+        ["underscore in strikethrough in underscore bold", "__~~__~~__", 5, "_", "__~~~~__", 4],
+        ["empty pair between spaces in bold", "**a ** b**", 5, "*", "**a  b**", 4],
+    ])(
+        "must read an empty pair mirrored by other characters as its own pair (%s)",
+        (_name, document, anchor, characters, expectedDoc, expectedCursor) => {
+            expect.assertions(4);
+
+            const editor = getEditor(document, { anchor });
+            expect(checkBlock(editor, characters)).toEqual({ from: 4, to: 6, content: "" });
+            toggleBlock(editor, characters);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.main.from).toBe(expectedCursor);
+            expect(editor.state.selection.main.to).toBe(expectedCursor);
+        },
+    );
+
+    it("must round trip the empty italic pair nested in strikethrough in bold", () => {
+        expect.assertions(8);
+
+        const editor = getEditor("**~~~~**", { anchor: 4 });
+        toggleBlock(editor, "*");
+        expect(editor.state.doc.toString()).toBe("**~~**~~**");
+        expect(editor.state.selection.main.from).toBe(5);
+        expect(editor.state.selection.main.to).toBe(5);
+        expect(checkBlock(editor, "*")).toEqual({ from: 4, to: 6, content: "" });
+
+        toggleBlock(editor, "*");
+        expect(editor.state.doc.toString()).toBe("**~~~~**");
+        expect(editor.state.selection.main.from).toBe(4);
+        expect(editor.state.selection.main.to).toBe(4);
+        expect(checkBlock(editor, "*")).toBeNull();
+    });
+
+    it.each<[string, string, number, number | undefined, string]>([
+        ["bold text, cursor in the word", "**foo**", 4, undefined, "*"],
+        ["bold text in a sentence", "Some text **foo** more text", 14, undefined, "*"],
+        ["bold text, whole selection", "**foo**", 0, 7, "*"],
+        ["bold text, cursor after the opening marker", "**foo**", 2, undefined, "*"],
+        ["bold text, cursor before the closing marker", "**foo**", 5, undefined, "*"],
+        ["underscore bold text", "__foo__", 4, undefined, "_"],
+        ["empty bold pair", "****", 2, undefined, "*"],
+        ["empty strikethrough pair in bold", "**~~~~**", 4, undefined, "*"],
+        ["cursor after an opening marker with text before it", "**a *x* b**", 5, undefined, "*"],
+        ["empty pair that is not mirrored", "**~**", 4, undefined, "*"],
+        ["cursor splitting the closing bold marker", "**(foo)**", 8, undefined, "*"],
+    ])("must not read the style as active (%s)", (_name, document, anchor, head, characters) => {
+        expect.assertions(1);
+
+        const editor = getEditor(document, { anchor, head });
+        expect(checkBlock(editor, characters)).toBeNull();
+    });
+
+    it.each<[string, string, number, string, number]>([
+        ["empty pair that is not mirrored", "**~**", 4, "**~****", 5],
+        ["cursor splitting the closing bold marker", "**(foo)**", 8, "**(foo)****", 9],
+    ])(
+        "must keep today's toggle result (%s)",
+        (_name, document, anchor, expectedDoc, expectedCursor) => {
+            expect.assertions(3);
+
+            const editor = getEditor(document, { anchor });
+            toggleBlock(editor, "*");
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.main.from).toBe(expectedCursor);
+            expect(editor.state.selection.main.to).toBe(expectedCursor);
+        },
+    );
+
+    it("must keep the triple marker content for bold italic", () => {
+        expect.assertions(1);
+
+        const editor = getEditor("***foo***", { anchor: 5 });
+        expect(checkBlock(editor, "*")).toEqual({ from: 2, to: 7, content: "foo" });
+    });
+
+    it.each<[string, string, number, string, BlockMatch]>([
+        ["bold around italic", "**a *x* b**", 6, "**", { from: 0, to: 11, content: "a *x* b" }],
+        [
+            "bold around strikethrough and italic",
+            "**~~*x*~~**",
+            6,
+            "**",
+            { from: 0, to: 11, content: "~~*x*~~" },
+        ],
+        [
+            "strikethrough around italic in bold",
+            "**~~*x*~~**",
+            6,
+            "~~",
+            { from: 2, to: 9, content: "*x*" },
+        ],
+        [
+            "underscore bold around italic",
+            "__a _x_ b__",
+            6,
+            "__",
+            { from: 0, to: 11, content: "a _x_ b" },
+        ],
+    ])(
+        "must still read the outer style as active (%s)",
+        (_name, document, anchor, characters, expected) => {
+            expect.assertions(1);
+
+            const editor = getEditor(document, { anchor });
+            expect(checkBlock(editor, characters)).toEqual(expected);
+        },
+    );
+});

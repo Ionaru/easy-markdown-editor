@@ -111,21 +111,67 @@ const isInsideEmptyPair = (state: EditorState): boolean => {
     return true;
 };
 
-const findBlock = (state: EditorState, characters: string, minimal: boolean): BlockMatch | null => {
-    const expanded = matchWindow(state, characters, minimal);
-    const candidate =
-        expanded && expanded.content !== ""
-            ? expanded
-            : (findEmptyPair(state, characters) ?? expanded);
-    if (!candidate) return null;
+/**
+ * Detects whether a one-character marker sits inside a doubled pair of itself (`**foo**` for `*`),
+ * where the single-character match is usually just the inner half of each doubled marker. A
+ * tripled pair (`***foo***`) holds both styles, so it doesn't count.
+ */
+const isInsideDoubledPair = (state: EditorState, character: string, minimal: boolean): boolean =>
+    findBlock(state, character.repeat(2), minimal) !== null &&
+    findBlock(state, character.repeat(3), minimal) === null;
 
-    if (characters.length === 1) {
-        const double = findBlock(state, characters.repeat(2), minimal);
-        const triple = findBlock(state, characters.repeat(3), minimal);
-        if (double && !triple) return null;
+/**
+ * Decides whether a match inside a doubled pair is a real pair of its own instead of half of the
+ * doubled markers. A window match counts when neither of its markers touches another marker
+ * character (`**a *x* b**`). An empty pair counts when the same non-marker character mirrors it
+ * on both sides (`**~~**~~**`).
+ */
+const isStandalonePair = (
+    state: EditorState,
+    match: BlockMatch,
+    character: string,
+    isEmptyPair: boolean,
+): boolean => {
+    const charAt = (position: number): string =>
+        position < 0 ? "" : state.sliceDoc(position, position + 1);
+
+    if (isEmptyPair) {
+        const before = charAt(match.from - 1);
+        const after = charAt(match.to);
+        return before !== "" && before === after && before !== character;
     }
 
-    return candidate;
+    const touchesMarker = (position: number): boolean =>
+        charAt(position - 1) === character || charAt(position + 1) === character;
+    return !touchesMarker(match.from) && !touchesMarker(match.to - 1);
+};
+
+const findBlock = (state: EditorState, characters: string, minimal: boolean): BlockMatch | null => {
+    const expanded = matchWindow(state, characters, minimal);
+    const emptyPair = findEmptyPair(state, characters);
+    const candidates =
+        expanded && expanded.content !== ""
+            ? [
+                  { match: expanded, isEmptyPair: false },
+                  { match: emptyPair, isEmptyPair: true },
+              ]
+            : [
+                  { match: emptyPair, isEmptyPair: true },
+                  { match: expanded, isEmptyPair: false },
+              ];
+    const present = candidates.filter(
+        (candidate): candidate is { match: BlockMatch; isEmptyPair: boolean } =>
+            candidate.match !== null,
+    );
+    if (present.length === 0) return null;
+    if (characters.length !== 1 || !isInsideDoubledPair(state, characters, minimal)) {
+        return present[0]?.match ?? null;
+    }
+
+    const standalone = present.find(({ match, isEmptyPair }) =>
+        isStandalonePair(state, match, characters, isEmptyPair),
+    );
+    return standalone?.match ?? null;
 };
 
 const isBoundary = (char: string, minimal: boolean): boolean =>
