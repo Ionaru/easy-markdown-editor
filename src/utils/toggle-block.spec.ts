@@ -1371,3 +1371,46 @@ describe("what a new pair wraps", () => {
         },
     );
 });
+
+describe("a new pair must parse", () => {
+    it.each<
+        [
+            string,
+            string,
+            number,
+            number | undefined,
+            string,
+            BlockMatch | null,
+            string,
+            number,
+            number,
+        ]
+    >([
+        ["**a**`b`", "**a**`b`", 7, undefined, "*", null, "***a**`b`*", 0, 10],
+        ["`a`*b*", "`a`*b*", 1, undefined, "**", null, "**`a`*b***", 0, 10],
+        ["**Note**`x`", "**Note**`x`", 10, undefined, "**", null, "****Note**`x`**", 0, 15],
+        ["_a_`b`", "_a_`b`", 5, undefined, "_", null, "__a_`b`_", 0, 8],
+        ["(~~*a*~~)", "(~~*a*~~)", 0, undefined, "~~", null, "~~(*a*)~~", 0, 9],
+        ["(`a`)", "(`a`)", 0, undefined, "`", null, "`(a)`", 0, 5],
+        ["a*b*c", "a*b*c", 0, undefined, "*", null, "*ab*c", 0, 4],
+        ["(a)", "(a)", 0, 1, "*", null, "*(a)*", 0, 5],
+        ["a <b>c d", "a <b>c d", 3, undefined, "*", null, "a *<b>c* d", 2, 8],
+        ["x a y", "x a y", 2, undefined, "*", null, "x *a* y", 2, 5],
+        ["a **b** c", "a **b** c", 0, undefined, "**", null, "**a** **b** c", 0, 5],
+        ["see [link](u)", "see [link](u)", 7, undefined, "**", null, "see [**link**](u)", 5, 13],
+        ["*a *b* c*", "*a *b* c*", 0, undefined, "~~", null, "~~*a *b* c*~~", 0, 13],
+        ["*a*_b_", "*a*_b_", 5, undefined, "*", null, "*a*_*b*_", 4, 7],
+    ])(
+        "must give a pair that parses (%s)",
+        (_name, document, anchor, head, style, expectedCheck, expectedDoc, from, to) => {
+            expect.assertions(4);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, style)).toEqual(expectedCheck);
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.main.from).toBe(from);
+            expect(editor.state.selection.main.to).toBe(to);
+        },
+    );
+});
