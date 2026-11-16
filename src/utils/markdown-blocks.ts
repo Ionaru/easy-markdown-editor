@@ -5,10 +5,12 @@
  * HTML blocks hold no styles.
  */
 
+import { ensureSyntaxTree, language, syntaxTree } from "@codemirror/language";
 import { EditorState, type Line } from "@codemirror/state";
 
 import {
     charAt,
+    eachNodeIn,
     isMarkerCharacter,
     isSpace,
     type Span,
@@ -191,12 +193,8 @@ const cursorPart = (
     let plain = null as SyntaxNode | null;
     let row = null as SyntaxNode | null;
     let underline = null as Span | null;
-    tree.iterate({
-        from: line.from,
-        to: line.to,
-        enter: (ref) => {
-            if (ref.name === "TableHeader" || ref.name === "TableRow") row ??= ref.node;
-        },
+    eachNodeIn(tree, line.from, line.to, (ref) => {
+        if (ref.name === "TableHeader" || ref.name === "TableRow") row ??= ref.node;
     });
     eachBlock(tree, line.from, line.to, (node) => {
         const block = inlineContent(state, node);
@@ -316,3 +314,54 @@ const isPairLine = (state: EditorState, line: Line, cursor: number, characters: 
  */
 const isInsideFence = (node: SyntaxNode | null, line: Line): boolean =>
     node?.name === "FencedCode" && node.from < line.from;
+
+/** Lines a block parse looks ahead for the end of the blocks around a range. */
+const REGION_LINES = 1000;
+
+/** The last region parse, by document: checkBlock runs on every update while the parser works. */
+const regions = new WeakMap<object, { from: number; to: number; tree: Tree }>();
+
+/**
+ * The syntax tree when it reaches the range (a partial tree ends at a block boundary). Otherwise
+ * (a large document that is still being parsed) a parse that starts at a top-level block the
+ * partial tree holds: the one around the range's start, or the last one when the range lies
+ * past the tree, since a parse that started at the range's line could start inside a fenced
+ * code block. The parse runs through the blocks around the range and is kept for the document,
+ * so every cursor of a toggle and every reading until the next change share it (R3n).
+ */
+export const treeFor = (state: EditorState, range: Span, wait: number): Tree => {
+    const tree = syntaxTree(state);
+    const line = state.doc.lineAt(range.to);
+    if (tree.length >= line.to) return tree;
+    const parsed = wait > 0 ? ensureSyntaxTree(state, line.to, wait) : null;
+    if (parsed) return parsed;
+    const parser = state.facet(language)?.parser;
+    if (!parser) return tree;
+    const cached = regions.get(state.doc);
+    if (cached && cached.from <= range.from && line.to <= cached.to) return cached.tree;
+    const top = tree.topNode;
+    const around = range.from < tree.length ? top.childBefore(range.from + 1) : null;
+    const from = Math.min(
+        top.lastChild?.from ?? 0,
+        around?.from ?? state.doc.lineAt(range.from).from,
+    );
+    let last = line;
+    for (let count = 0; count < REGION_LINES && last.number < state.doc.lines; count++) {
+        const next = state.doc.line(last.number + 1);
+        if (next.text.trim() === "") break;
+        last = next;
+    }
+    const end = last.to;
+    const region = parser.parse(state.sliceDoc(from, end));
+    // The parse's positions start at the region, so it goes into a tree of the document's length
+    // at its offset. Tree is @lezer/common's class, which src doesn't import directly.
+    const TreeType = tree.constructor as new (
+        type: Tree["type"],
+        children: readonly Tree[],
+        positions: readonly number[],
+        length: number,
+    ) => Tree;
+    const result = new TreeType(region.type, [region], [from], state.doc.length);
+    regions.set(state.doc, { from, to: end, tree: result });
+    return result;
+};

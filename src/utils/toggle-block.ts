@@ -1,6 +1,6 @@
 import { markdownLanguage } from "@codemirror/lang-markdown";
-import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import {
+    type ChangeSet,
     type ChangeSpec,
     EditorSelection,
     EditorState,
@@ -8,7 +8,13 @@ import {
 } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
-import { contentAround, eachPart, lineContentStart, type Part } from "./markdown-blocks.js";
+import {
+    contentAround,
+    eachPart,
+    lineContentStart,
+    type Part,
+    treeFor,
+} from "./markdown-blocks.js";
 import {
     atomAround,
     charAfter,
@@ -59,9 +65,8 @@ interface Step {
 export const checkBlock = (editor: EditorView, characters: string): BlockMatch | null => {
     const { state } = editor;
     const range = state.selection.main;
-    // Reads whatever part of the document is parsed: this runs on every update, and the parser
-    // sends another update when it gets further.
-    const tree = syntaxTree(state);
+    // Doesn't wait for the parser, since this runs on every update.
+    const tree = treeFor(state, range, 0);
     const read = readParts(state, tree, range, characters, false);
     const pair = read[0]?.pair;
     if (!pair || read.some((part) => !part.pair)) return null;
@@ -79,13 +84,13 @@ export const checkBlock = (editor: EditorView, characters: string): BlockMatch |
 export const toggleBlock = (editor: EditorView, characters: string) => {
     const { state } = editor;
     const { ranges } = state.selection;
-    const end = state.doc.lineAt(ranges.at(-1)?.to ?? 0).to;
-    const tree = ensureSyntaxTree(state, end, 200) ?? syntaxTree(state);
+    const span = { from: ranges[0]?.from ?? 0, to: ranges.at(-1)?.to ?? 0 };
+    const tree = treeFor(state, span, 20);
     const reads = ranges.map((range) => readParts(state, tree, range, characters, true));
     const solo = soloWraps(state, tree, characters);
     const plans = planRanges(state, tree, reads, solo);
     const changes = state.changes(planChanges(state, tree, plans.flat(), characters, solo));
-    const map: PositionMap = (position, assoc = -1) => changes.mapPos(position, assoc);
+    const map = positionMap(changes);
     const selection = EditorSelection.create(
         ranges.map((range, index) =>
             plannedRange(state, range, plans[index] ?? [], map, characters),
@@ -95,6 +100,9 @@ export const toggleBlock = (editor: EditorView, characters: string) => {
     editor.dispatch({ changes, selection });
     editor.focus();
 };
+
+/** At most this many new pairs in one block are each checked on their own; more share a parse. */
+const SOLO_CHECKS = 8;
 
 /** The new pairs a toggle's ranges would get on their own, each checked with one parse. */
 interface SoloWraps {
@@ -147,7 +155,7 @@ const wrapSpan = (wrap: Wrap): Span => ({
  * it would get) overlap or touch in one block form a group (R2o, R3m), which toggles like the
  * parts of one range: when every part sits in a pair, all of them come off; otherwise the parts
  * without one get a new pair and the others stay. Code blocks give no parts, so such a range is
- * left alone.
+ * left alone. With many new pairs in a block, their targets stand in for the pairs.
  */
 const planRanges = (
     state: EditorState,
@@ -169,12 +177,18 @@ const planRanges = (
         while (group[index] !== index) index = group[index] ?? index;
         return index;
     };
+    // The number of new pairs per block, by the block's start.
+    const addsIn = new Map<number, number>();
+    for (const step of plans.flat()) {
+        const key = step.part.block?.from ?? -1;
+        if (!step.remove) addsIn.set(key, (addsIn.get(key) ?? 0) + 1);
+    }
     const spans = plans.flatMap((steps, index) =>
         steps.map((step) => {
             const block = step.part.block;
             const span = step.remove
                 ? { from: step.remove.open.from, to: step.remove.close.to }
-                : block && step.target
+                : block && step.target && (addsIn.get(block.from) ?? 0) <= SOLO_CHECKS
                   ? wrapSpan(solo.wrapOf(block, step.target))
                   : (step.target ?? step.part);
             return { index, key: step.part.block?.from ?? -1, ...span };
@@ -225,7 +239,8 @@ const readParts = (
  * that overlap or touch get one pair around their union, so ranges never double the markers.
  * Each target gets the pair its range would get alone (rule 7); then each block is parsed once
  * with every new pair in place, and a pair that holds alone but not next to another range's pair
- * joins that range's target (R3m).
+ * joins that range's target (R3m). With many new pairs in a block, one parse with the plain pairs
+ * in place stands in for the checks alone, and only the pairs that fail there widen.
  */
 const planChanges = (
     state: EditorState,
@@ -255,8 +270,22 @@ const planChanges = (
             const block = adds[indexes[0] ?? 0]?.steps[0]?.part.block;
             if (!block || key < 0) continue;
             const targetOf = (index: number): Span => adds[index]?.target ?? { from: 0, to: 0 };
-            for (const index of indexes) wraps[index] = solo.wrapOf(block, targetOf(index));
-            if (indexes.length === 1) continue;
+            let checked = indexes.length === 1;
+            if (indexes.length <= SOLO_CHECKS) {
+                for (const index of indexes) wraps[index] = solo.wrapOf(block, targetOf(index));
+            } else {
+                for (const index of indexes) {
+                    wraps[index] = planWrap(state, tree, block, targetOf(index), characters);
+                }
+                const plain = indexes.map((index) => wraps[index] as Wrap);
+                const holds = wrapsRender(state, block, plain, characters);
+                checked = holds.every(Boolean);
+                indexes.forEach((index, at) => {
+                    if (holds[at] || wraps[index]?.from === wraps[index]?.to) return;
+                    wraps[index] = wrapTarget(state, tree, block, targetOf(index), characters);
+                });
+            }
+            if (checked) continue;
             const together = wrapsRender(
                 state,
                 block,
@@ -486,6 +515,36 @@ const joinTargets = (adds: { steps: Step[]; target: Span }[]) => {
 /** Maps a position through changes like `ChangeSet.mapPos`. */
 type PositionMap = (position: number, assoc?: number) => number;
 
+/**
+ * Maps positions through changes like `ChangeSet.mapPos` does, with a binary search over the
+ * changed ranges, so mapping every range of many cursors stays linear in their number.
+ */
+const positionMap = (changes: ChangeSet): PositionMap => {
+    const ranges: [number, number, number, number][] = [];
+    changes.iterChangedRanges(
+        (fromA, toA, fromB, toB) => ranges.push([fromA, toA, fromB, toB]),
+        true,
+    );
+    return (position, assoc = -1) => {
+        let low = 0;
+        let high = ranges.length;
+        while (low < high) {
+            const middle = (low + high) >> 1;
+            if ((ranges[middle]?.[1] ?? 0) < position) low = middle + 1;
+            else high = middle;
+        }
+        // A change ending at the position maps it past, unless it inserts there and assoc is -1.
+        for (let index = low; index < ranges.length; index++) {
+            const [fromA, toA, fromB, toB] = ranges[index] ?? [0, 0, 0, 0];
+            if (toA === position && !(fromA === toA && assoc < 0)) continue;
+            if (position < fromA) return position + fromB - fromA;
+            return position === fromA || assoc < 0 ? fromB : toB;
+        }
+        const last = ranges.at(-1);
+        return last ? position + last[3] - last[1] : position;
+    };
+};
+
 /** The range a toggled selection range becomes: from its first part's result to its last's. */
 const plannedRange = (
     state: EditorState,
@@ -640,7 +699,8 @@ const findEmptyTextPair = (state: EditorState, cursor: number, characters: strin
 /**
  * Finds the parsed span styled with these markers that holds the part: the innermost one that
  * holds it as it is, else the innermost one that holds it moved past edge markers. A selection
- * of a whole span then reads that span and not one nested just inside its markers.
+ * of a whole span then reads that span and not one nested just inside its markers. Only the
+ * ancestors of the part's start can hold it, so the cost doesn't grow with the selection.
  */
 const findSyntaxPair = (
     state: EditorState,
@@ -648,20 +708,29 @@ const findSyntaxPair = (
     part: Part,
     characters: string,
 ): Pair | null => {
-    const positions = selectionVariants(state, part);
-    const found: { pair: Pair; rank: number; size: number }[] = [];
-    tree.iterate({
-        from: Math.min(...positions.map(([from]) => from)),
-        to: Math.max(...positions.map(([, to]) => to)),
-        enter: (ref) => {
-            const pair = stylePair(state, ref.node, characters);
-            if (!pair) return;
-            const rank = positions.findIndex(([from, to]) => ref.from <= from && to <= ref.to);
-            if (rank !== -1) found.push({ pair, rank: Math.min(rank, 1), size: ref.to - ref.from });
-        },
-    });
-    found.sort((a, b) => a.rank - b.rank || a.size - b.size);
-    return found[0]?.pair ?? null;
+    let best: { pair: Pair; rank: number; size: number } | null = null;
+    const variants = selectionVariants(state, part);
+    for (const [index, [from, to]] of variants.entries()) {
+        const rank = Math.min(index, 1);
+        for (const side of from === to ? ([-1, 1] as const) : ([1] as const)) {
+            for (
+                let node: SyntaxNode | null = tree.resolveInner(from, side);
+                node;
+                node = node.parent
+            ) {
+                if (node.from > from || node.to < to) continue;
+                const pair = stylePair(state, node, characters);
+                const size = node.to - node.from;
+                if (
+                    pair &&
+                    (!best || rank < best.rank || (rank === best.rank && size < best.size))
+                ) {
+                    best = { pair, rank, size };
+                }
+            }
+        }
+    }
+    return best?.pair ?? null;
 };
 
 /**

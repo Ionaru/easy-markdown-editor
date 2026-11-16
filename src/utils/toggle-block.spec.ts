@@ -2673,3 +2673,145 @@ describe("ranges whose changes interact", () => {
         },
     );
 });
+
+describe("large documents", () => {
+    const PARAGRAPHS = "paragraph number one is text\n\n".repeat(100000);
+    const LIST_ITEMS = "* xxxxxxxxxxxxxxx\n".repeat(100000);
+
+    it.each<
+        [string, string, string, number, number, string, [number, number], string, [number, number]]
+    >([
+        [
+            "bold read and removed in the last paragraph",
+            PARAGRAPHS,
+            "end **last** word",
+            3000008,
+            3000008,
+            "**",
+            [3000004, 3000012],
+            "end last word",
+            [3000004, 3000008],
+        ],
+        [
+            "bold read and removed in a lazy line after 100000 list items",
+            LIST_ITEMS,
+            "end **last** word",
+            1800008,
+            1800008,
+            "**",
+            [1800004, 1800012],
+            "end last word",
+            [1800004, 1800008],
+        ],
+        [
+            "italic read and removed across a line break",
+            PARAGRAPHS,
+            "x *a\nb* y",
+            3000003,
+            3000003,
+            "*",
+            [3000002, 3000007],
+            "x a\nb y",
+            [3000002, 3000005],
+        ],
+        [
+            "a code span read and removed",
+            PARAGRAPHS,
+            "end `code` word",
+            3000007,
+            3000007,
+            "`",
+            [3000004, 3000010],
+            "end code word",
+            [3000004, 3000008],
+        ],
+        [
+            "a selected strikethrough read and removed",
+            PARAGRAPHS,
+            "end ~~gone~~ word",
+            3000004,
+            3000012,
+            "~~",
+            [3000004, 3000012],
+            "end gone word",
+            [3000004, 3000008],
+        ],
+        [
+            "italic read and removed",
+            PARAGRAPHS,
+            "end *it* word",
+            3000006,
+            3000006,
+            "*",
+            [3000004, 3000008],
+            "end it word",
+            [3000004, 3000006],
+        ],
+    ])(
+        "must read and toggle a style the parser has not reached (%s)",
+        (
+            _name,
+            head,
+            tail,
+            anchor,
+            selectionHead,
+            style,
+            expectedCheck,
+            expectedTail,
+            expectedRange,
+        ) => {
+            expect.assertions(6);
+
+            const editor = getEditor(head + tail, { anchor, head: selectionHead });
+            const match = checkBlock(editor, style);
+            expect(match?.from).toBe(expectedCheck[0]);
+            expect(match?.to).toBe(expectedCheck[1]);
+            toggleBlock(editor, style);
+            const { doc, selection } = editor.state;
+            expect(doc.sliceString(head.length)).toBe(expectedTail);
+            expect(doc.length).toBe(head.length + expectedTail.length);
+            expect(selection.main.from).toBe(expectedRange[0]);
+            expect(selection.main.to).toBe(expectedRange[1]);
+        },
+    );
+
+    it.each<[string, string, [number, number][], string, string, [number, number][]]>([
+        ["a cursor after a word", "a b", [[1, 1]], "*", "*a* b", [[0, 3]]],
+        ["a cursor at the end after a space", "hello ", [[6, 6]], "*", "hello **", [[7, 7]]],
+        [
+            "a cursor in a table cell",
+            "| a | b |\n| - | - |\n| cell | x |",
+            [[22, 22]],
+            "**",
+            "| a | b |\n| - | - |\n| **cell** | x |",
+            [[22, 30]],
+        ],
+        [
+            "two cursors",
+            "a b",
+            [
+                [0, 0],
+                [2, 2],
+            ],
+            "**",
+            "**a** **b**",
+            [
+                [0, 5],
+                [6, 11],
+            ],
+        ],
+    ])(
+        "must keep the result in a small document (%s)",
+        (_name, document, ranges, style, expectedDoc, expectedRanges) => {
+            expect.assertions(3);
+
+            const editor = getMultiEditor(document, ranges);
+            expect(checkBlock(editor, style)).toBeNull();
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
+                expectedRanges,
+            );
+        },
+    );
+});

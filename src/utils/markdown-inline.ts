@@ -170,8 +170,59 @@ export const markerTextPairs = (
     return pairs;
 };
 
+/**
+ * Calls `enter` on every node that overlaps or touches the span, outer before inner, like
+ * `tree.iterate` with `from` and `to`; `enter` returns false to skip a node's children. It steps
+ * only through the children that reach the span: the inline nodes of a long paragraph are all
+ * children of one node, which `iterate` visits one by one for every cursor.
+ */
+export const eachNodeIn = (
+    tree: Tree,
+    from: number,
+    to: number,
+    enter: (node: SyntaxNode) => boolean | void,
+): void => {
+    const walk = (node: SyntaxNode): void => {
+        if (enter(node) === false) return;
+        for (
+            let child = node.childAfter(from - 1);
+            child && child.from <= to;
+            child = child.nextSibling
+        ) {
+            walk(child);
+        }
+    };
+    walk(tree.topNode);
+};
+
+/** Results computed from a tree and its document, by key. */
+const treeCache = new WeakMap<Tree, WeakMap<EditorState["doc"], Map<string, unknown>>>();
+
+/**
+ * A result for this tree and document, computed once per key: many cursors in one block then
+ * scan it once.
+ */
+export const cached = <T>(state: EditorState, tree: Tree, key: string, compute: () => T): T => {
+    let byDoc = treeCache.get(tree);
+    if (!byDoc) treeCache.set(tree, (byDoc = new WeakMap()));
+    let found = byDoc.get(state.doc);
+    if (!found) byDoc.set(state.doc, (found = new Map()));
+    if (!found.has(key)) found.set(key, compute());
+    return found.get(key) as T;
+};
+
 /** Pairs of marker text in a span of the document (`markerTextPairs`), as document positions. */
 export const textPairs = (
+    state: EditorState,
+    tree: Tree,
+    scope: Span,
+    characters: string,
+): [number, number][] =>
+    cached(state, tree, `pairs ${scope.from}-${scope.to} ${characters}`, () =>
+        scanTextPairs(state, tree, scope, characters),
+    );
+
+const scanTextPairs = (
     state: EditorState,
     tree: Tree,
     scope: Span,
@@ -202,7 +253,7 @@ export const backslashesBefore = (state: EditorState, position: number, limit: n
 };
 
 /** Nodes whose text is literal, so a cursor inside one wraps it whole. */
-const ATOM_NODES = new Set([
+export const ATOM_NODES = new Set([
     "InlineCode",
     "Autolink",
     "URL",

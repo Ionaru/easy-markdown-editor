@@ -10,11 +10,14 @@ import { EditorState } from "@codemirror/state";
 
 import { lineContentStart, type Part, trimPart } from "./markdown-blocks.js";
 import {
+    ATOM_NODES,
     atomAround,
     backslashesBefore,
+    cached,
     charAfter,
     charAt,
     charBefore,
+    eachNodeIn,
     isMarkdownMarker,
     isMarkerCharacter,
     isMarkerText,
@@ -162,34 +165,34 @@ const pastMarkerRun = (state: EditorState, tree: Tree, position: number): number
 };
 
 /**
- * The element an HTML tag opens or closes, when its other tag is on the same line in the block;
- * else the tag.
+ * The elements of a block's HTML tags whose other tag is on the same line, by the position of
+ * each of their two tags. One pass, so wide targets don't rescan the line for every tag.
  */
-const htmlElement = (state: EditorState, tree: Tree, block: Span, tag: SyntaxNode): Span => {
-    const line = state.doc.lineAt(tag.from);
-    const open: { from: number; name: string }[] = [];
-    let element: Span = { from: tag.from, to: tag.to };
-    tree.iterate({
-        from: Math.max(line.from, block.from),
-        to: Math.min(line.to, block.to),
-        enter: (ref) => {
-            if (ref.name !== "HTMLTag") return;
-            const text = state.sliceDoc(ref.from, ref.to);
-            const match = /^<(\/?)([a-z][\w-]*)/i.exec(text);
-            if (!match || text.endsWith("/>")) return;
-            const name = (match[2] ?? "").toLowerCase();
-            if (!match[1]) {
-                open.push({ from: ref.from, name });
-                return;
-            }
-            const index = open.findLastIndex((candidate) => candidate.name === name);
-            if (index === -1) return;
-            const start = open[index]?.from ?? ref.from;
-            open.length = index;
-            if (start === tag.from || ref.from === tag.from) element = { from: start, to: ref.to };
-        },
+const htmlElements = (state: EditorState, tree: Tree, block: Span): Map<number, Span> => {
+    const elements = new Map<number, Span>();
+    const open = new Map<string, { from: number; line: number }[]>();
+    eachNodeIn(tree, block.from, block.to, (ref) => {
+        if (ref.name !== "HTMLTag") return !ATOM_NODES.has(ref.name);
+        const text = state.sliceDoc(ref.from, ref.to);
+        const match = /^<(\/?)([a-z][\w-]*)/i.exec(text);
+        if (!match || text.endsWith("/>")) return false;
+        const name = (match[2] ?? "").toLowerCase();
+        const line = state.doc.lineAt(ref.from).number;
+        const tags = open.get(name) ?? [];
+        open.set(name, tags);
+        if (!match[1]) {
+            tags.push({ from: ref.from, line });
+            return false;
+        }
+        const start = tags.at(-1);
+        if (!start || start.line !== line) return false;
+        tags.pop();
+        const element = { from: start.from, to: ref.to };
+        elements.set(start.from, element);
+        elements.set(ref.from, element);
+        return false;
     });
-    return element;
+    return elements;
 };
 
 /**
@@ -200,24 +203,29 @@ const htmlElement = (state: EditorState, tree: Tree, block: Span, tag: SyntaxNod
  */
 const widenToAtom = (state: EditorState, tree: Tree, block: Span, target: Span): Span => {
     let { from, to } = target;
+    let elements: Map<number, Span> | null = null;
     let changed = true;
     while (changed) {
         changed = false;
-        tree.iterate({
-            from,
-            to,
-            enter: (ref) => {
-                const node = linkOfPart(ref.node) ?? ref.node;
-                if (!UNSPLITTABLE_NODES.has(node.name)) return;
-                if (node.to <= from || to <= node.from) return;
-                const span = node.name === "HTMLTag" ? htmlElement(state, tree, block, node) : node;
-                if (from <= span.from && span.to <= to) return;
-                const content = nestableContent(node);
-                if (content && content.from <= from && to <= content.to) return;
-                from = Math.min(from, span.from);
-                to = Math.max(to, span.to);
-                changed = true;
-            },
+        eachNodeIn(tree, from, to, (ref) => {
+            if (!UNSPLITTABLE_NODES.has(ref.name) && !LINK_PARTS.has(ref.name)) return;
+            // Literal nodes hold nothing to check, and HTML tags hold a whole HTML tree.
+            const descend = !ATOM_NODES.has(ref.name);
+            const node = linkOfPart(ref.node) ?? ref.node;
+            if (!UNSPLITTABLE_NODES.has(node.name)) return descend;
+            if (node.to <= from || to <= node.from) return descend;
+            let span: Span = node;
+            if (node.name === "HTMLTag") {
+                elements ??= htmlElements(state, tree, block);
+                span = elements.get(node.from) ?? node;
+            }
+            if (from <= span.from && span.to <= to) return descend;
+            const content = nestableContent(node);
+            if (content && content.from <= from && to <= content.to) return descend;
+            from = Math.min(from, span.from);
+            to = Math.max(to, span.to);
+            changed = true;
+            return descend;
         });
         while (
             from > block.from &&
@@ -382,15 +390,16 @@ export const planWrap = (
     return wrap;
 };
 
-/** The runs of backticks in a block that no code span holds (R3g). */
-const strayBackticks = (state: EditorState, tree: Tree, block: Span): Span[] => {
-    const runs: Span[] = [];
-    for (const run of state.sliceDoc(block.from, block.to).matchAll(/`+/g)) {
-        const from = block.from + run.index;
-        if (isLiteral(state, tree, from)) runs.push({ from, to: from + run[0].length });
-    }
-    return runs;
-};
+/** The runs of backticks in a block that no code span holds (R3g), found once per block. */
+const strayBackticks = (state: EditorState, tree: Tree, block: Span): Span[] =>
+    cached(state, tree, `backticks ${block.from}-${block.to}`, () => {
+        const runs: Span[] = [];
+        for (const run of state.sliceDoc(block.from, block.to).matchAll(/`+/g)) {
+            const from = block.from + run.index;
+            if (isLiteral(state, tree, from)) runs.push({ from, to: from + run[0].length });
+        }
+        return runs;
+    });
 
 /**
  * Whether merging a pair would leave block syntax at the start of a line: its marker there goes,
@@ -451,14 +460,11 @@ const literalsAround = (
 /** The pairs styled with these markers that lie whole inside the target. */
 const innerPairs = (state: EditorState, tree: Tree, target: Span, characters: string): Pair[] => {
     const pairs: Pair[] = [];
-    tree.iterate({
-        from: target.from,
-        to: target.to,
-        enter: (ref) => {
-            if (ref.from < target.from || target.to < ref.to) return;
-            const pair = stylePair(state, ref.node, characters);
-            if (pair) pairs.push(pair);
-        },
+    eachNodeIn(tree, target.from, target.to, (ref) => {
+        if (ref.name === "HTMLTag") return false;
+        if (ref.from < target.from || target.to < ref.to || !STYLE_NODES.has(ref.name)) return;
+        const pair = stylePair(state, ref.node, characters);
+        if (pair) pairs.push(pair);
     });
     return pairs;
 };
@@ -571,8 +577,10 @@ export const wrapsRender = (
     characters: string,
     exact = false,
 ): boolean[] => {
-    const parser = state.facet(language)?.parser;
-    if (!parser) return wraps.map(() => true);
+    // The editor's markdown grammar (GFM, as easymde.ts sets it up) without the HTML parser it
+    // nests into every tag, which adds nothing to the inline structure read here and makes a line
+    // of tags twenty times slower to parse.
+    if (!state.facet(language)) return wraps.map(() => true);
     const edits: {
         at: number;
         to: number;
@@ -638,7 +646,7 @@ export const wrapsRender = (
     }
     if (!isMarkdownMarker(characters)) {
         const literal: Span[] = [];
-        parser.parse(text).iterate({
+        markdownLanguage.parser.parse(text).iterate({
             enter: (ref) => {
                 if (!LITERAL_NODES.has(ref.name)) return;
                 literal.push({ from: ref.from, to: ref.to });
@@ -654,8 +662,9 @@ export const wrapsRender = (
     const style = styleOf(characters);
     const found = wraps.map(() => false);
     const byOpen = new Map(opens.map((at, index) => [at, index]));
-    parser.parse(text).iterate({
+    markdownLanguage.parser.parse(text).iterate({
         enter: (ref) => {
+            if (ref.name === "HTMLTag") return false;
             if (NODE_STYLES[ref.name] !== style) return;
             for (let at = ref.from; at > ref.from - 3 && at >= 0; at--) {
                 const index = byOpen.get(at);
