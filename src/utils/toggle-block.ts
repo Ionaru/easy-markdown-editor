@@ -14,10 +14,12 @@ import {
     eachPart,
     lineContentStart,
     type Part,
+    readingTreeFor,
     treeFor,
 } from "./markdown-blocks.js";
 import {
     atomAround,
+    cached,
     charAfter,
     charAt,
     charBefore,
@@ -66,8 +68,8 @@ interface Step {
 export const checkBlock = (editor: EditorView, characters: string): BlockMatch | null => {
     const { state } = editor;
     const range = state.selection.main;
-    // Doesn't wait for the parser, since this runs on every update.
-    const tree = treeFor(state, range, 0);
+    const tree = readingTreeFor(state, range);
+    if (!tree) return null;
     const read = readParts(state, tree, range, characters, false);
     const pair = read[0]?.pair;
     if (!pair || read.some((part) => !part.pair)) return null;
@@ -788,18 +790,33 @@ const markerAround = (state: EditorState, tree: Tree, position: number): boolean
     if (!isMarkNode(node, position) || !span) return false;
     const content = nestableContent(span) ?? { from: span.from, to: span.to };
     if (!hasWordCharacter(state.sliceDoc(content.from, content.to))) return false;
-    return !takesPartner(state, span, node);
+    // A parse, so it is kept for the document: every style the toolbar reads on an update shares
+    // it (R4a).
+    return !cached(state, tree, `partner ${span.from} ${node.from}`, () =>
+        takesPartner(state, span, node),
+    );
 };
 
-/** The span's other marker still opens or closes a span once this marker is gone. */
+/** How far around a marker the check for its partner parses the block, in characters (R4a). */
+const PARTNER_REACH = 4000;
+
+/**
+ * The span's other marker still opens or closes a span once this marker is gone. The parse covers
+ * the block within `PARTNER_REACH` of the other marker, so a long paragraph costs no more than a
+ * short one; a partner further away than that doesn't count.
+ */
 const takesPartner = (state: EditorState, span: SyntaxNode, mark: SyntaxNode): boolean => {
     const other = span.firstChild?.from === mark.from ? span.lastChild : span.firstChild;
     const block = contentAround(state, span);
     if (!other || !block) return false;
+    let from = Math.max(block.from, other.from - PARTNER_REACH);
+    // On a continuation line, the scope starts after the line's prefix.
+    if (from > block.from) from = Math.max(from, lineContentStart(block, state.doc.lineAt(from)));
+    const scope = { from, to: Math.min(block.to, other.to + PARTNER_REACH) };
     const cut = { from: mark.from, to: mark.to };
     const cuts = other.from > cut.from ? [cut] : [];
-    const offset = blockText(state, { from: block.from, to: other.from }, cuts).length;
-    const text = blockText(state, block, [cut]);
+    const offset = blockText(state, { from: scope.from, to: other.from }, cuts).length;
+    const text = blockText(state, scope, [cut]);
     const found = markdownLanguage.parser.parse(text).resolveInner(offset, 1);
     const parent = found.parent;
     return (

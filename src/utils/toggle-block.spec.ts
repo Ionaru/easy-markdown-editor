@@ -3266,3 +3266,126 @@ describe("selection direction (assert anchor and head)", () => {
         },
     );
 });
+
+describe("bounded parses for the pressed state", () => {
+    const pre = "some text **bold** more text\n\n".repeat(100000);
+    const words = (count: number) =>
+        Array.from({ length: count }, (_, index) =>
+            index % 7 === 0 ? `**w${index}**` : `w${index}`,
+        ).join(" ");
+
+    it.each<[string, string, number, number, number]>([
+        [
+            "paragraphs",
+            "some text **bold** more text\n\n".repeat(100000) + "end **last** word",
+            3000010,
+            3000004,
+            3000012,
+        ],
+        [
+            "list items",
+            "- item **bold** x\n".repeat(166667) + "end **last** word",
+            3000016,
+            3000010,
+            3000018,
+        ],
+        [
+            "quotes",
+            "> quote *it* here\n>\n".repeat(150000) + "end **last** word",
+            3000010,
+            3000004,
+            3000012,
+        ],
+    ])(
+        "must read the pressed state quickly in a large document with a partial tree: %s",
+        (_name, document, cursor, from, to) => {
+            expect.assertions(3);
+
+            const editor = getEditor(document, { anchor: cursor });
+            const start = performance.now();
+            const result = checkBlock(editor, "**");
+            const elapsed = performance.now() - start;
+            expect(result?.from).toBe(from);
+            expect(result?.to).toBe(to);
+            expect(elapsed).toBeLessThan(200);
+        },
+    );
+
+    it.each<[string, number, number]>([
+        ["a paragraph of 60000 words", 60000, 100],
+        ["a paragraph of 20000 words", 20000, 40],
+    ])(
+        "must read the four toolbar styles quickly with the cursor in a marker of %s",
+        (_name, count, limit) => {
+            expect.assertions(4);
+
+            const editor = getEditor(words(count), { anchor: 26 });
+            const read = () => {
+                const start = performance.now();
+                const results = ["**", "*", "~~", "`"].map((style) => checkBlock(editor, style));
+                return { results, elapsed: performance.now() - start };
+            };
+
+            for (let update = 0; update < 2; update++) {
+                const { results, elapsed } = read();
+                expect(results.map((result) => result && [result.from, result.to])).toEqual([
+                    [25, 31],
+                    null,
+                    null,
+                    null,
+                ]);
+                expect(elapsed).toBeLessThan(limit);
+                editor.dispatch({ changes: { from: editor.state.doc.length, insert: "x" } });
+            }
+        },
+    );
+
+    it.each<[string, string, number, { from: number; to: number } | null, string, number]>([
+        [
+            "a fence with the cursor inside it",
+            pre + "```\ncode\n\nlet **x** = 1;\n```\n\ntext",
+            3000017,
+            null,
+            "```\ncode\n\nlet **x** = 1;\n```\n\ntext",
+            3000017,
+        ],
+        [
+            "a bold span across a quote",
+            pre + "text\n\n> q **a\n> b** r",
+            3000013,
+            { from: 3000010, to: 3000019 },
+            "text\n\n> q a\n> b r",
+            3000011,
+        ],
+        [
+            "a bold span across a paragraph line",
+            pre + "para **one\ntwo** end",
+            3000012,
+            { from: 3000005, to: 3000016 },
+            "para one\ntwo end",
+            3000010,
+        ],
+        [
+            "indented code",
+            pre + "    code **x**\n\n    more",
+            3000012,
+            null,
+            "    code **x**\n\n    more",
+            3000012,
+        ],
+    ])(
+        "must keep the readings past a partial tree for %s",
+        (_name, document, cursor, expectedMatch, expectedTail, expectedCursor) => {
+            expect.assertions(4);
+
+            const editor = getEditor(document, { anchor: cursor });
+            const result = checkBlock(editor, "**");
+            expect(result && { from: result.from, to: result.to }).toEqual(expectedMatch);
+
+            toggleBlock(editor, "**");
+            expect(editor.state.doc.sliceString(pre.length)).toBe(expectedTail);
+            expect(editor.state.selection.main.anchor).toBe(expectedCursor);
+            expect(editor.state.selection.main.head).toBe(expectedCursor);
+        },
+    );
+});

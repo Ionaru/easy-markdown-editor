@@ -315,7 +315,14 @@ const isPairLine = (state: EditorState, line: Line, cursor: number, characters: 
 const isInsideFence = (node: SyntaxNode | null, line: Line): boolean =>
     node?.name === "FencedCode" && node.from < line.from;
 
-/** Lines a block parse looks ahead for the end of the blocks around a range. */
+/**
+ * How far a region parse reaches back from a range for a top-level block to start at, and on past
+ * it for the end of its block, in characters: the parse stays within a few milliseconds (R4a).
+ */
+const REGION_BACK = 4000;
+const REGION_AHEAD = 3000;
+
+/** Lines a region parse looks ahead for the end of the block around a range. */
 const REGION_LINES = 1000;
 
 /** The last region parse, by document: checkBlock runs on every update while the parser works. */
@@ -323,32 +330,60 @@ const regions = new WeakMap<object, { from: number; to: number; tree: Tree }>();
 
 /**
  * The syntax tree when it reaches the range (a partial tree ends at a block boundary). Otherwise
- * (a large document that is still being parsed) a parse that starts at a top-level block the
- * partial tree holds: the one around the range's start, or the last one when the range lies
- * past the tree, since a parse that started at the range's line could start inside a fenced
- * code block. The parse runs through the blocks around the range and is kept for the document,
- * so every cursor of a toggle and every reading until the next change share it (R3n).
+ * (a large document that is still being parsed) waits up to `wait` milliseconds for the parser,
+ * then parses a region around the range (`regionTree`). The parse is kept for the document, so
+ * every cursor of a toggle and every reading until the next change share it (R3n).
  */
 export const treeFor = (state: EditorState, range: Span, wait: number): Tree => {
     const tree = syntaxTree(state);
-    const line = state.doc.lineAt(range.to);
-    if (tree.length >= line.to) return tree;
-    const parsed = wait > 0 ? ensureSyntaxTree(state, line.to, wait) : null;
-    if (parsed) return parsed;
+    const end = state.doc.lineAt(range.to).to;
+    if (tree.length >= end) return tree;
+    return ensureSyntaxTree(state, end, wait) ?? regionTree(state, tree, range);
+};
+
+/**
+ * The tree for reading the pressed state, which runs on every update and so never waits for the
+ * parser (R4a): the syntax tree, or a region parse, or null for a selection that reaches past the
+ * parsed tree and is too large to parse at once (it reads inactive until the parser gets there).
+ */
+export const readingTreeFor = (state: EditorState, range: Span): Tree | null => {
+    const tree = syntaxTree(state);
+    if (tree.length >= state.doc.lineAt(range.to).to) return tree;
+    if (range.to - range.from > REGION_BACK + REGION_AHEAD) return null;
+    return regionTree(state, tree, range);
+};
+
+/**
+ * A parse of the blocks around a range past the partial tree. It starts at a top-level block: the
+ * partial tree's block around the range's start, or its last one, when that lies within
+ * `REGION_BACK` characters; otherwise the earliest line in that reach that starts without
+ * indentation, so a fenced code block opened there (with blank lines in it) still reads as code.
+ * A fence opened further up reads wrong until the parser gets there. The parse ends at the first
+ * blank line after the range, within `REGION_AHEAD` characters.
+ */
+const regionTree = (state: EditorState, tree: Tree, range: Span): Tree => {
     const parser = state.facet(language)?.parser;
     if (!parser) return tree;
+    const line = state.doc.lineAt(range.to);
     const cached = regions.get(state.doc);
     if (cached && cached.from <= range.from && line.to <= cached.to) return cached.tree;
+    const reach = Math.max(0, range.from - REGION_BACK);
     const top = tree.topNode;
-    const around = range.from < tree.length ? top.childBefore(range.from + 1) : null;
-    const from = Math.min(
-        top.lastChild?.from ?? 0,
-        around?.from ?? state.doc.lineAt(range.from).from,
-    );
+    const around = range.from < tree.length ? top.childBefore(range.from + 1) : top.lastChild;
+    let from = state.doc.lineAt(range.from).from;
+    if (around && around.from >= reach) from = Math.min(from, around.from);
+    else {
+        let back = state.doc.lineAt(range.from);
+        while (back.from >= reach) {
+            if (/^\S/.test(back.text)) from = back.from;
+            if (back.number === 1) break;
+            back = state.doc.line(back.number - 1);
+        }
+    }
     let last = line;
     for (let count = 0; count < REGION_LINES && last.number < state.doc.lines; count++) {
         const next = state.doc.line(last.number + 1);
-        if (next.text.trim() === "") break;
+        if (next.text.trim() === "" || next.to > line.to + REGION_AHEAD) break;
         last = next;
     }
     const end = last.to;
