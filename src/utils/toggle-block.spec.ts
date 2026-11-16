@@ -4992,9 +4992,6 @@ describe("empty pairs closing stray markers", () => {
         ["a stray bold run before brackets", "**note () here", 8, "*"],
         ["a stray underscore run before brackets", "__init () more", 8, "_"],
         ["a stray underscore run after an emoji and an equals run", "==😀x__&😀", 1, "_"],
-        ["a stray code run before a trailing space", "``c ", 4, "`"],
-        ["a stray code run on a later line", "\\ a\n``b``", 0, "`"],
-        ["a stray code run before a tag and spaces", "``</b>é  ", 8, "`"],
     ])("must insert nothing for %s", (_name, document, cursor, style) => {
         expect.assertions(4);
 
@@ -5019,6 +5016,8 @@ describe("empty pairs closing stray markers", () => {
             16,
         ],
         ["a strikethrough pair after a stray run", "~~old () new", 7, "~~", "~~old (~~~~) new", 9],
+        ["a code pair after a stray code run", "``c ", 4, "`", "``c ````", 6],
+        ["a code pair after a stray code run and a tag", "``</b>é  ", 8, "`", "``</b>é ```` ", 10],
     ])(
         "must still insert the empty pair, read it as active and take it off again for %s",
         (_name, document, cursor, style, expectedDocument, expectedCursor) => {
@@ -5118,6 +5117,190 @@ describe("shared markers read through an outer span", () => {
             const editor = getMultiEditor(document, ranges);
             const before = checkBlock(editor, style);
             expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
+                expectedRanges,
+            );
+            expect(checkBlock(editor, style) !== null).toBe(expectedActive);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
+            expect(editor.state.selection.ranges.length).toBeGreaterThan(0);
+        },
+    );
+});
+
+describe("empty code pairs and fences", () => {
+    it.each<
+        [string, string, [number, number][], string, string, [number, number][], boolean, string]
+    >([
+        [
+            "two cursors whose code pairs cannot pair with each other",
+            "a  *b*  c",
+            [
+                [2, 2],
+                [7, 7],
+            ],
+            "`",
+            "a `` *b* ```` c",
+            [
+                [3, 3],
+                [11, 11],
+            ],
+            true,
+            "a  *b*  c",
+        ],
+        [
+            "two cursors whose code pairs around plain text still pair",
+            "a  b  c",
+            [
+                [2, 2],
+                [5, 5],
+            ],
+            "`",
+            "a `` b `` c",
+            [
+                [3, 3],
+                [8, 8],
+            ],
+            true,
+            "a  b  c",
+        ],
+        [
+            "a cursor at the end of a stray code run",
+            "``c ",
+            [[4, 4]],
+            "`",
+            "``c ````",
+            [[6, 6]],
+            true,
+            "``c ",
+        ],
+        [
+            "a cursor before a backslash line that would open a tilde fence",
+            "\\ x",
+            [[0, 0]],
+            "~~",
+            "~~\\ x~~",
+            [[0, 7]],
+            true,
+            "\\ x",
+        ],
+        [
+            "a cursor before a backslash in a list item that would open a tilde fence",
+            "- \\ x",
+            [[2, 2]],
+            "~~",
+            "- ~~\\ x~~",
+            [[2, 9]],
+            true,
+            "- \\ x",
+        ],
+        [
+            "a cursor before a backslash line with a stray code run on a later line",
+            "\\ a\n``b``",
+            [[0, 0]],
+            "`",
+            "`\\ a`\n``b``",
+            [[0, 5]],
+            true,
+            "\\ a\n``b``",
+        ],
+        [
+            "a code cursor before a closed code run",
+            "a `` b",
+            [[1, 1]],
+            "`",
+            "`a` `` b",
+            [[0, 3]],
+            true,
+            "a `` b",
+        ],
+        [
+            "a strikethrough cursor after leading spaces",
+            "  ,",
+            [[1, 1]],
+            "~~",
+            "  ~~,~~",
+            [[2, 7]],
+            true,
+            "  ,",
+        ],
+        [
+            "an empty pair on a blank line between two code runs",
+            "`\n\n`",
+            [[2, 2]],
+            "*",
+            "`\n\n`",
+            [[2, 2]],
+            false,
+            "`\n\n`",
+        ],
+        [
+            "an empty configured pair inside a backtick run",
+            "``",
+            [[1, 1]],
+            "==",
+            "``",
+            [[1, 1]],
+            false,
+            "``",
+        ],
+        [
+            "two underscore pairs that escape one character once",
+            "😀_é f_",
+            [
+                [0, 2],
+                [4, 4],
+            ],
+            "_",
+            "_😀_\\__é_ f_",
+            [
+                [0, 4],
+                [6, 9],
+            ],
+            true,
+            "😀\\_é f_",
+        ],
+        [
+            "three ranges each keeping their own bold pair",
+            "****c😀~;*<x*",
+            [
+                [5, 5],
+                [8, 9],
+                [11, 12],
+            ],
+            "**",
+            "******c**😀~;*<**x***",
+            [
+                [4, 9],
+                [12, 13],
+                [15, 20],
+            ],
+            true,
+            "****c😀~;*<x*",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            ranges,
+            style,
+            expectedDoc,
+            expectedRanges,
+            expectedActive,
+            expectedAgain,
+        ) => {
+            expect.assertions(6);
+
+            const editor =
+                ranges.length === 1 && ranges[0]
+                    ? getEditor(document, { anchor: ranges[0][0], head: ranges[0][1] })
+                    : getMultiEditor(document, ranges);
+            expect(checkBlock(editor, style)).toBeNull();
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedDoc);
