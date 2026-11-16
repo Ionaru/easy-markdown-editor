@@ -5961,3 +5961,156 @@ describe("very long lines", () => {
         },
     );
 });
+
+describe("blank-line empty pairs with several ranges", () => {
+    it.each<
+        [
+            name: string,
+            document: string,
+            ranges: [number, number][],
+            style: string,
+            match: [number, number] | null,
+            expectedDoc: string,
+            expectedRanges: [number, number][],
+            activeAfter: boolean,
+            doc2: string,
+        ]
+    >([
+        [
+            "a code span and the blank line below it",
+            "`a`` b`\n\nc",
+            [
+                [1, 1],
+                [8, 8],
+            ],
+            "`",
+            [0, 7],
+            "`a`` b`\n``\nc",
+            [
+                [0, 7],
+                [9, 9],
+            ],
+            true,
+            "a`` b\n\nc",
+        ],
+        [
+            "the blank line before the code span in the selection order",
+            "`a`` b`\n\nc",
+            [
+                [8, 8],
+                [1, 1],
+            ],
+            "`",
+            null,
+            "`a`` b`\n``\nc",
+            [
+                [0, 7],
+                [9, 9],
+            ],
+            true,
+            "a`` b\n\nc",
+        ],
+        [
+            "a code span in a list item and the bare marker line below it",
+            "- `a`` b`\n-\nc",
+            [
+                [3, 3],
+                [11, 11],
+            ],
+            "`",
+            [2, 9],
+            "- `a`` b`\n-``\nc",
+            [
+                [2, 9],
+                [12, 12],
+            ],
+            true,
+            "- a`` b\n-\nc",
+        ],
+        [
+            "stray backticks that would pair across a new code pair",
+            "bc~`**```````__**~~~\n\nd ` e",
+            [
+                [7, 9],
+                [21, 21],
+            ],
+            "`",
+            null,
+            "bc~`**`` ``````` ``__**~~~\n\nd ` e",
+            [
+                [6, 19],
+                [27, 27],
+            ],
+            true,
+            "bc~`**```````__**~~~\n````\nd ` e",
+        ],
+        [
+            "a single cursor on a blank line",
+            "a\n\nc",
+            [[2, 2]],
+            "`",
+            null,
+            "a\n``\nc",
+            [[3, 3]],
+            true,
+            "a\n\nc",
+        ],
+        [
+            "a code span that frees no run to close the pair",
+            "`a` b\n\nc",
+            [
+                [1, 1],
+                [6, 6],
+            ],
+            "`",
+            [0, 3],
+            "a b\n``\nc",
+            [
+                [0, 0],
+                [5, 5],
+            ],
+            false,
+            "`a` b\n\nc",
+        ],
+        [
+            "two empty pairs around plain text",
+            "a  a__\n\nc",
+            [
+                [2, 2],
+                [7, 7],
+            ],
+            "`",
+            null,
+            "a `` a__\n``\nc",
+            [
+                [3, 3],
+                [10, 10],
+            ],
+            true,
+            "a  a__\n\nc",
+        ],
+    ])(
+        "must toggle %s",
+        (_name, document, ranges, style, match, expectedDoc, expectedRanges, activeAfter, doc2) => {
+            expect.assertions(5);
+
+            const [only] = ranges;
+            const editor =
+                ranges.length === 1 && only
+                    ? getEditor(document, { anchor: only[0], head: only[1] })
+                    : getMultiEditor(document, ranges);
+            const found = checkBlock(editor, style);
+            expect(found === null ? null : [found.from, found.to]).toEqual(match);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
+                expectedRanges,
+            );
+            expect(checkBlock(editor, style) !== null).toBe(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(doc2);
+        },
+    );
+});

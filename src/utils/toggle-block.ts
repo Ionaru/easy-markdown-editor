@@ -477,6 +477,7 @@ const planChanges = (
                 if (add.steps.length === 1 && step?.add?.unread) step.add = null;
             }
             adds = finalPairs(state, tree, adds, characters, solo);
+            outsidePairs(state, tree, adds);
             break;
         }
         if (!joined) {
@@ -540,7 +541,7 @@ const planChanges = (
     for (const at of escapes) inserts.push({ from: at, insert: "\\" });
     return {
         specs: [...specs.values(), ...inserts],
-        breaking: breaking(state, adds, cuts, characters),
+        breaking: breaking(state, tree, adds, cuts, characters),
     };
 };
 
@@ -717,10 +718,13 @@ const holdTogether = (
 /**
  * For each new pair that holds without the removals but not with them (a backtick a removed code
  * span leaves closes new code), the removed pair nearest it. Ranges whose changes interact form
- * one group (R3m), so those pairs stay.
+ * one group (R3m), so those pairs stay. An empty pair outside any block is read with the
+ * paragraph its line joins (`` `a`` b` `` above a blank line: without its marks, the freed
+ * ```` `` ```` closes the new pair into code).
  */
 const breaking = (
     state: EditorState,
+    tree: Tree,
     adds: { steps: Step[]; target: Span }[],
     cuts: Map<string, { span: Span; marks: Span[] }>,
     characters: string,
@@ -729,7 +733,20 @@ const breaking = (
     if (!cuts.size) return found;
     for (const indexes of groupByBlock(adds).values()) {
         const block = adds[indexes[0] ?? 0]?.steps[0]?.part.block;
-        if (!block) continue;
+        if (!block) {
+            const marks = [...cuts.values()].flatMap(({ marks }) => marks);
+            for (const index of indexes) {
+                const wrap = adds[index]?.steps[0]?.add;
+                if (!wrap || wrap.from !== wrap.to) continue;
+                const cut = marks.map((mark) => ({ ...mark, insert: "" }));
+                if (readsOutside(state, tree, wrap.from, wrap.marker, cut)) continue;
+                const near = [...cuts].sort(
+                    ([, a], [, b]) => gap(a.span, wrap) - gap(b.span, wrap),
+                )[0];
+                if (near) found.push(near[0]);
+            }
+            continue;
+        }
         const near = [...cuts].filter(
             ([, { span }]) => block.from <= span.from && span.to <= block.to,
         );
@@ -860,9 +877,15 @@ const outsideMarker = (
  * or pair with a stray run into a span with text whose marker the cursor sits in (R2d), or go on
  * an indented code block above (rule 10). Joining an HTML block above, or making an indented line
  * code, is the toolbar's empty pair still (R3h). The top-level blocks around the line are parsed
- * with the pair in place, within `PARTNER_REACH` of it.
+ * with the pair in place, within `PARTNER_REACH` of it, and with `edits` (other ranges' changes).
  */
-const readsOutside = (state: EditorState, tree: Tree, at: number, marker: string): boolean => {
+const readsOutside = (
+    state: EditorState,
+    tree: Tree,
+    at: number,
+    marker: string,
+    edits: Edit[] = [],
+): boolean => {
     const line = state.doc.lineAt(at);
     const above = line.from > 0 ? tree.topNode.childBefore(line.from) : null;
     const reach = (position: number) =>
@@ -877,16 +900,67 @@ const readsOutside = (state: EditorState, tree: Tree, at: number, marker: string
         last = next;
     }
     const to = last.to;
-    const before = state.sliceDoc(from, at);
-    const text = before + marker + marker + state.sliceDoc(at, to);
+    const before = sliceEdited(state, from, at, edits);
+    const text = before + marker + marker + sliceEdited(state, at, to, edits);
     const parsed = markdownLanguage.parser.parse(text);
     const cursor = before.length + marker.length;
-    const start = line.from - from;
+    const start = sliceEdited(state, from, line.from, edits).length;
     for (let node: SyntaxNode | null = parsed.resolveInner(cursor, 1); node; node = node.parent) {
         if (node.name === "InlineCode") return false;
         if (CODE_BLOCKS.has(node.name) && node.from < start) return false;
     }
     return !markerAround(EditorState.create({ doc: text }), parsed, cursor);
+};
+
+/** A change to the document: `from`..`to` replaced with `insert`. */
+type Edit = Span & { insert: string };
+
+/** The document's text from `from` to `to` with the edits in it made, in order of position. */
+const sliceEdited = (state: EditorState, from: number, to: number, edits: Edit[]): string => {
+    let text = "";
+    let at = from;
+    for (const edit of [...edits].sort((a, b) => a.from - b.from)) {
+        if (edit.from < at || edit.from >= to) continue;
+        text += state.sliceDoc(at, edit.from) + edit.insert;
+        at = Math.min(to, edit.to);
+    }
+    return text + state.sliceDoc(at, to);
+};
+
+/** The edits a new pair makes: its markers, its escapes and the merged pairs' markers going. */
+const wrapEdits = (wrap: Wrap): Edit[] => {
+    const space = wrap.pad ? " " : "";
+    return [
+        { from: wrap.from, to: wrap.from, insert: wrap.marker + space },
+        { from: wrap.to, to: wrap.to, insert: space + wrap.marker },
+        ...wrap.escapes.map((at) => ({ from: at, to: at, insert: "\\" })),
+        ...wrap.merged.flatMap(({ open, close }) => [
+            { ...open, insert: "" },
+            { ...close, insert: "" },
+        ]),
+    ];
+};
+
+/**
+ * Drops the empty pairs outside any block (a blank line's) that don't read once the other ranges'
+ * new pairs are in: the line joins the paragraph next to it, where the pair can land in a code
+ * span a new pair makes of stray backticks (R3m, R4f). Empty pairs in a block don't count here:
+ * two empty pairs around plain text pair with each other, as the toolbar always left them.
+ */
+const outsidePairs = (state: EditorState, tree: Tree, adds: { steps: Step[] }[]) => {
+    const wraps = new Set<Wrap>();
+    for (const { steps } of adds) {
+        const wrap = steps[0]?.add;
+        if (wrap && steps[0]?.part.block && wrap.from < wrap.to) wraps.add(wrap);
+    }
+    if (!wraps.size) return;
+    const edits = [...wraps].flatMap(wrapEdits);
+    for (const { steps } of adds) {
+        const wrap = steps[0]?.add;
+        if (!wrap || steps[0]?.part.block || wrap.from !== wrap.to) continue;
+        if (readsOutside(state, tree, wrap.from, wrap.marker, edits)) continue;
+        for (const step of steps) step.add = null;
+    }
 };
 
 /**
