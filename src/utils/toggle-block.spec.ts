@@ -3632,3 +3632,83 @@ describe("markers of nested blocks", () => {
         },
     );
 });
+
+describe("unmatched brackets", () => {
+    it.each<[string, string, number, string, string, number, number]>([
+        ["a task box without a trailing space (bold)", "- [ ]", 5, "**", "- **[ ]**", 2, 9],
+        ["a task box without a trailing space (italic)", "- [ ]", 5, "*", "- *[ ]*", 2, 7],
+        [
+            "a task box without a trailing space (strikethrough)",
+            "- [ ]",
+            5,
+            "~~",
+            "- ~~[ ]~~",
+            2,
+            9,
+        ],
+        ["a checked task box", "- [x]", 5, "**", "- **[x]**", 2, 9],
+        ["a task box without a trailing space (code)", "- [ ]", 5, "`", "- [ `]`", 4, 7],
+        ["a task box followed by text", "- [ ] task", 8, "**", "- [ ] **task**", 6, 14],
+        ["a link", "see [a](b) now", 7, "**", "see **[a](b)** now", 4, 14],
+    ])(
+        "must wrap %s so that it reads and restores",
+        (_name, document, cursor, style, expectedDocument, expectedAnchor, expectedHead) => {
+            expect.assertions(6);
+
+            const editor = getEditor(document, { anchor: cursor });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.main.anchor).toBe(expectedAnchor);
+            expect(editor.state.selection.main.head).toBe(expectedHead);
+            expect(checkBlock(editor, style)).not.toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+        },
+    );
+
+    it.each<[string, string, [number, number][], string, string, [number, number][]]>([
+        [
+            "ranges among stray stars (strikethrough)",
+            "a*b c*d e*",
+            [
+                [5, 5],
+                [9, 10],
+            ],
+            "~~",
+            "~~a*b c*d e*~~",
+            [[0, 14]],
+        ],
+        [
+            "ranges among stray stars (underscores)",
+            "2*3 x*y *",
+            [
+                [5, 5],
+                [8, 9],
+            ],
+            "__",
+            "__2*3 x*y *__",
+            [[0, 13]],
+        ],
+    ])(
+        "must wrap the whole run for %s so that it reads and restores",
+        (_name, document, ranges, style, expectedDocument, expectedRanges) => {
+            expect.assertions(5);
+
+            const editor = getMultiEditor(document, ranges);
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
+                expectedRanges,
+            );
+            expect(checkBlock(editor, style)).not.toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+        },
+    );
+});

@@ -294,6 +294,7 @@ export const wrapTarget = (
         () => widenOverNeighbours(state, tree, block, target, characters),
         () => widenToToken(state, tree, block, target),
         () => widenOverWords(state, tree, block, target),
+        () => widenOverBrackets(state, tree, block, target),
     ];
     const targets: Span[] = [];
     // First a pair the parser reads with exactly the new markers, then one that shares a marker
@@ -559,6 +560,54 @@ const widenToToken = (state: EditorState, tree: Tree, block: Span, target: Span)
     while (from > start && !isSpace(charAt(state, from - 1))) from--;
     while (to < end && !isSpace(charAt(state, to))) to++;
     return trimBackslash(state, widenToAtom(state, tree, block, { from, to }));
+};
+
+/** The brackets a link is made of. */
+const LINK_BRACKETS = [
+    ["[", "]"],
+    ["(", ")"],
+] as const;
+
+/**
+ * Widens the target to its token, and on over the other bracket of each square bracket or
+ * parenthesis it leaves unmatched on its line, so new markers don't make a link of the brackets
+ * (`- [ ]` with the cursor after `]` gets `- **[ ]**`, not `- [ **]**`).
+ */
+const widenOverBrackets = (state: EditorState, tree: Tree, block: Span, target: Span): Span => {
+    let { from, to } = widenToToken(state, tree, block, target);
+    const start = Math.max(block.from, lineContentStart(block, state.doc.lineAt(from)));
+    const end = Math.min(block.to, state.doc.lineAt(to).to);
+    const unescaped = (position: number) => backslashesBefore(state, position, start) % 2 === 0;
+    let changed = true;
+    while (changed) {
+        for (const [open, close] of LINK_BRACKETS) {
+            let depth = 0;
+            let missing = 0;
+            for (let position = from; position < to; position++) {
+                const char = charAt(state, position);
+                if (!unescaped(position)) continue;
+                if (char === open) depth++;
+                else if (char === close && depth > 0) depth--;
+                else if (char === close) missing++;
+            }
+            for (let position = from - 1; missing > 0 && position >= start; position--) {
+                const char = charAt(state, position);
+                if (!unescaped(position)) continue;
+                if (char === close) missing++;
+                else if (char === open && --missing === 0) from = position;
+            }
+            for (let position = to; depth > 0 && position < end; position++) {
+                const char = charAt(state, position);
+                if (!unescaped(position)) continue;
+                if (char === open) depth++;
+                else if (char === close && --depth === 0) to = position + 1;
+            }
+        }
+        const wide = widenToToken(state, tree, block, { from, to });
+        changed = wide.from < from || wide.to > to;
+        ({ from, to } = wide);
+    }
+    return { from, to };
 };
 
 /**

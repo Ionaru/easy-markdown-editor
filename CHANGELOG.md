@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons slowing down typing in large documents: before the background parse reached the cursor, every keystroke in a 3 MB document spent about 700 ms reading the buttons' state, and with the cursor in a bold marker of a long paragraph each button parsed the whole paragraph again. The state is now read from a short parse around the cursor.
 - Toolbar style buttons not reading their own empty pair after a bare block marker or in a run of markers, so a second click added more markup: Bold after a bare `#` gave `#****`, then `**#\*\*\*\***`, and Italic in the middle of `********` gave ten stars, which never render. The empty pair after `#`, a bare bullet or before a lone backslash now reads and a second click removes it; where a pair could never render, such as inside a long run of stars, nothing is inserted.
 - Toolbar style buttons putting the pair in front of the block markers of a table in a quote or list item, such as `****> | c | d |` with the cursor at the start of a quoted table row, and after a list marker whose text starts on the next line instead of around that text. The cursor now acts in the row's first cell, and in the list item's text.
+- Toolbar style buttons wrapping only the closing bracket of a task box written without a trailing space: Bold after `- [ ]` gave `- [ **]**`, which the editor reads as a link rather than bold, so a second click added more stars. The pair now goes around the whole box, `- **[ ]**`.
 
 ## [3.0.0-beta.1] - 2026-08-09
 
