@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons adding needless backslashes or wider pairs in paragraphs whose continuation lines look like block syntax: selecting both lines of `Text` and an indented `* not a list` and clicking Bold escaped the star, and the backslash stayed after Bold was removed. The check for whether a new pair renders now reads such lines as the document does.
 - Toolbar style buttons inserting markers that can never render, and merging spans into a pair whose removal lost one of them: selecting `*one*__two__` and clicking Italic configured as `_` gave `_one__two___`, and a second click left `one__two__`. The new pair now nests around such spans, `_*one*__two___`, and where no pair can render nothing is inserted.
 - Toolbar style buttons breaking a table in the preview when a line of `===` follows it: selecting the `|---|---|` row and clicking Strikethrough gave `~~|---|---|~~`, and the table rendered as text. Markers no longer go into a table's header or delimiter row there.
+- Toolbar style buttons splitting a paragraph when the new pair merged a span whose marker stood alone on a line: Code over a paragraph whose second line held only a code span's closing backtick removed that backtick, leaving a blank line and two paragraphs without code. Such spans now stay inside the new pair.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

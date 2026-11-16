@@ -517,16 +517,28 @@ const strayBackticks = (state: EditorState, tree: Tree, block: Span): Span[] =>
     });
 
 /**
- * Whether merging a pair would leave block syntax at the start of a line: its marker there goes,
- * and what follows it opens a quote, list or heading (`_>_` on a continuation line would start a
- * quote). Such a pair stays, nested in the new one, since rule 9 keeps the blocks as they are.
+ * Whether merging a pair would change the blocks: a continuation line without its marker would
+ * be blank, which ends the paragraph (`` `\n` `` alone on its lines), or would open a quote, list,
+ * heading or fence (`_>_` at a line's start, `` `**`` `` that leaves three backticks). Such a pair
+ * stays, nested in the new one, since rule 9 keeps the blocks as they are.
  */
 const uncoversBlock = (state: EditorState, block: Span, target: Span, pair: Pair): boolean =>
     [pair.open, pair.close].some((mark) => {
-        if (mark.from === target.from) return false;
+        // The new marker takes the place of a marker at the target's edge.
+        if (mark.from === target.from || mark.to === target.to) return false;
         const line = state.doc.lineAt(mark.from);
-        if (line.from <= block.from || mark.from !== lineContentStart(block, line)) return false;
-        const rest = state.sliceDoc(mark.to, Math.min(line.to, block.to));
+        if (line.from <= block.from) return false;
+        const start = lineContentStart(block, line);
+        const end = Math.min(line.to, block.to);
+        let rest = "";
+        for (let at = start; at < end; at++) {
+            if (at === pair.open.from || at === pair.close.from) {
+                at = (at === pair.open.from ? pair.open.to : pair.close.to) - 1;
+            } else {
+                rest += charAt(state, at);
+            }
+        }
+        if (!rest.trim()) return true;
         const top = markdownLanguage.parser.parse(`x\n${rest}`).topNode;
         return top.firstChild?.name !== "Paragraph" || top.firstChild.nextSibling !== null;
     });

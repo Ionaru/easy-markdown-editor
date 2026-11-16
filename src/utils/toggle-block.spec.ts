@@ -4889,3 +4889,100 @@ describe("table header rows", () => {
         },
     );
 });
+
+describe("merges that would split a paragraph", () => {
+    it.each<[string, string, [number, number], string, string, [number, number], string]>([
+        [
+            "a code span whose closing backtick is alone on a line",
+            "Use `x\n`\nhere",
+            [0, 13],
+            "`",
+            "``Use `x\n`\nhere``",
+            [0, 17],
+            "Use `x\n`\nhere",
+        ],
+        [
+            "a code span whose merge would leave a fence",
+            "*(`\n`\n``*",
+            [1, 1],
+            "`",
+            "```*(`\n`\n``*```",
+            [0, 15],
+            "*(`\n`\n``*",
+        ],
+        [
+            "a code span between emoji and brackets",
+            "😀😀[\n`\n`]😀",
+            [4, 6],
+            "`",
+            "😀😀``[\n`\n`]``😀",
+            [4, 14],
+            "😀😀[\n`\n`]😀",
+        ],
+        [
+            "a code span after emphasis markers and emoji",
+            "😀😀***x\n`\n`*<😀",
+            [5, 5],
+            "`",
+            "``😀😀***x\n`\n`*``<😀",
+            [0, 17],
+            "😀😀***x\n`\n`*<😀",
+        ],
+        [
+            "a code span whose merge leaves text on the line",
+            "Use `x\n` and\nhere",
+            [0, 17],
+            "`",
+            "`Use x\n and\nhere`",
+            [0, 17],
+            "Use x\n and\nhere",
+        ],
+        [
+            "a bold span whose merge is harmless",
+            "say **hi**\nthere",
+            [0, 16],
+            "**",
+            "**say hi\nthere**",
+            [0, 16],
+            "say hi\nthere",
+        ],
+    ])(
+        "must keep the span or merge it for %s, read it as active and take it off again",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            expectedDocument,
+            [expectedFrom, expectedTo],
+            restored,
+        ) => {
+            expect.assertions(6);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.main.from).toBe(expectedFrom);
+            expect(editor.state.selection.main.to).toBe(expectedTo);
+            expect(checkBlock(editor, style)).not.toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(restored);
+        },
+    );
+
+    it("must insert nothing where merging would open a fence and nesting does not parse", () => {
+        expect.assertions(4);
+
+        const document = "**~\n`**``\n``";
+        const editor = getEditor(document, { anchor: 10, head: 10 });
+        expect(checkBlock(editor, "**")).toBeNull();
+
+        toggleBlock(editor, "**");
+        expect(editor.state.doc.toString()).toBe(document);
+        expect(editor.state.selection.main.from).toBe(10);
+        expect(editor.state.selection.main.to).toBe(10);
+    });
+});
