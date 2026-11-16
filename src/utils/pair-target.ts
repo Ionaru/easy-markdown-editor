@@ -450,10 +450,13 @@ export const planWrap = (
         const length = characters.length;
         for (const [open, close] of textPairs(state, tree, block, characters)) {
             if (open < target.from || target.to < close + length) continue;
-            wrap.merged.push({
+            const pair = {
                 open: { from: open, to: open + length },
                 close: { from: close, to: close + length },
-            });
+            };
+            // Like a parsed span's, a pair whose merge would change the blocks stays (`**==**`
+            // without its `==` leaves `****`, a thematic break on its line).
+            if (!uncoversBlock(state, block, target, pair)) wrap.merged.push(pair);
         }
         const variant = parsedVariant(characters);
         if (variant) {
@@ -661,13 +664,29 @@ const textLiteralsAround = (
         characters.includes(charAt(state, at)) &&
         isEscapable(charAt(state, at)) &&
         !owned.has(at) &&
-        isLiteral(state, tree, at);
+        isTextLiteral(state, tree, at);
     const found: number[] = [];
     for (let at = target.from - 1; at >= block.from && free(at); at--) found.push(at);
     for (let at = target.from; at < target.to; at++) if (free(at)) found.push(at);
     for (let at = target.to; at < block.to && free(at); at++) found.push(at);
     return found.sort((a, b) => a - b);
 };
+
+/**
+ * Whether a character of a configured marker's text is literal: in no code span or other literal
+ * node, not escaped, and no marker of a parsed span (an italic's `*`, R4g's `~~`). Lezer's
+ * subscript and superscript marks are text to the toolbar (R2h): configured `~` pairs by the GFM
+ * rules instead (`~ab~~` has no pair, so its tildes get backslashes).
+ */
+const isTextLiteral = (state: EditorState, tree: Tree, position: number): boolean => {
+    for (let node: SyntaxNode | null = tree.resolveInner(position, 1); node; node = node.parent) {
+        if (node.name === "Escape" || LITERAL_NODES.has(node.name)) return false;
+        if (node.name.endsWith("Mark") && !SUB_SUPER_MARKS.has(node.name)) return false;
+    }
+    return backslashesBefore(state, position, 0) % 2 === 0;
+};
+
+const SUB_SUPER_MARKS = new Set(["SubscriptMark", "SuperscriptMark"]);
 
 /** The pairs styled with these markers that lie whole inside the target. */
 const innerPairs = (state: EditorState, tree: Tree, target: Span, characters: string): Pair[] => {
@@ -919,6 +938,42 @@ const isDelimiterRow = (state: EditorState, line: Line): boolean => {
     return cellCount(lineText(state.doc.line(line.number - 1))) === cellCount(text);
 };
 
+/** A block's content as `wrapsRender` parses it, without new pairs. */
+const contentText = (state: EditorState, block: Span): string => {
+    let text = contentLead(state, block);
+    for (let line = state.doc.lineAt(block.from); ; line = state.doc.line(line.number + 1)) {
+        if (line.from > block.from) text += "\n" + continuationLead(state, block, line);
+        if (isLazyUnderline(state, block, line)) text += "\\";
+        text += state.sliceDoc(lineContentStart(block, line), Math.min(line.to, block.to));
+        if (line.to >= block.to) break;
+    }
+    return text + underlineAfter(state, block);
+};
+
+/** `tables` of a block's content without new pairs, by document and block (one parse each). */
+const bareTableCounts = new WeakMap<EditorState["doc"], Map<string, number>>();
+
+const bareTables = (state: EditorState, block: Span): number => {
+    let counts = bareTableCounts.get(state.doc);
+    if (!counts) bareTableCounts.set(state.doc, (counts = new Map()));
+    const key = `${block.from}-${block.to}`;
+    let count = counts.get(key);
+    if (count === undefined) {
+        count = tables(markdownLanguage.parser.parse(contentText(state, block)));
+        counts.set(key, count);
+    }
+    return count;
+};
+
+/** How many tables a parse holds at its top level. */
+const tables = (tree: Tree): number => {
+    let count = 0;
+    for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
+        if (node.name === "Table") count++;
+    }
+    return count;
+};
+
 /**
  * Whether the middle of an empty pair, `cursor` in the parsed `text`, is still the toolbar's
  * empty pair: in no fenced code, in no marker of a span whose content holds a letter or digit
@@ -1080,20 +1135,25 @@ export const wrapsRender = (
     const allowed = wraps.map((wrap) => ![wrap.from, wrap.to, ...wrap.escapes].some(inTableRow));
     if (!isMarkdownMarker(characters)) {
         const literal: Span[] = [];
-        markdownLanguage.parser.parse(text).iterate({
+        const parsed = markdownLanguage.parser.parse(text);
+        // Marker text pairs know no blocks: new text that makes a table of the content (a pipe
+        // between two new markers makes the line a header row with as many cells as the delimiter
+        // row below) holds no pair.
+        const made = tables(parsed);
+        if (made > 0 && made !== bareTables(state, block)) return wraps.map(() => false);
+        parsed.iterate({
             enter: (ref) => {
                 if (!LITERAL_NODES.has(ref.name)) return;
                 literal.push({ from: ref.from, to: ref.to });
                 return false;
             },
         });
-        const pairs = markerTextPairs(text, literal, characters);
+        const pairs = new Set(
+            markerTextPairs(text, literal, characters).map(([open, close]) => `${open}-${close}`),
+        );
         return wraps.map((wrap, index) => {
             const close = (closes[index] ?? 0) - wrap.marker.length;
-            return (
-                !!allowed[index] &&
-                pairs.some((pair) => pair[0] === opens[index] && pair[1] === close)
-            );
+            return !!allowed[index] && pairs.has(`${opens[index] ?? -1}-${close}`);
         });
     }
     const style = styleOf(characters);

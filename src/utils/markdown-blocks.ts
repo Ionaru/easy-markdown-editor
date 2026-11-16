@@ -460,6 +460,9 @@ const isPairLine = (
     let size = 0;
     while (own(text[at - size - 1]) && text[at - size - 1] === text[at + size]) size++;
     if (size === 0) return false;
+    // A configured marker's empty pair holds its text on each side (`==|==`, not an underline's
+    // `=|=`).
+    if (!/^[*_~`]+$/.test(text.slice(at - size, at)) && size < characters.length) return false;
     // A bare bullet's star may touch the pair (`*~~~~` from `*`, R4e), but a thematic break stays
     // one (R3i: `**|*`); the prefix rules out other marker characters.
     if (own(text[at - size - 1]) && isStarRule(text)) return false;

@@ -5533,3 +5533,183 @@ describe("empty pairs on blank lines", () => {
         ]);
     });
 });
+
+describe("configured markers read like parsed spans", () => {
+    it.each<
+        [
+            string,
+            string,
+            [number, number],
+            string,
+            [number, number] | null,
+            string,
+            [number, number],
+            boolean,
+            string,
+        ]
+    >([
+        [
+            "a cursor before an italic highlight",
+            "x *==a==* y",
+            [2, 2],
+            "==",
+            [3, 8],
+            "x *a* y",
+            [2, 2],
+            false,
+            "x ==*a*== y",
+        ],
+        [
+            "a cursor at the start of an italic highlight",
+            "*==a==*",
+            [0, 0],
+            "==",
+            [1, 6],
+            "*a*",
+            [0, 0],
+            false,
+            "==*a*==",
+        ],
+        [
+            "a selection over an italic single-tilde pair",
+            "*~a~*",
+            [0, 3],
+            "~",
+            [1, 4],
+            "*a*",
+            [0, 2],
+            false,
+            "~*a*~",
+        ],
+        [
+            "a cursor after a tilde pair that Lezer reads as subscript",
+            "x ~ab~~ y",
+            [4, 4],
+            "~",
+            null,
+            "x \\~~ab~\\~\\~ y",
+            [4, 8],
+            true,
+            "x \\~ab\\~\\~ y",
+        ],
+        [
+            "a cursor before a tilde literal with an HTML tag",
+            "~def</b>.~~",
+            [0, 0],
+            "~",
+            null,
+            "~\\~def</b>.\\~\\~~",
+            [0, 16],
+            true,
+            "\\~def</b>.\\~\\~",
+        ],
+        [
+            "a bare bold marker line above a stray highlight line",
+            "x\n\n**\n==",
+            [7, 7],
+            "==",
+            null,
+            "x\n\n==**==\n==",
+            [3, 9],
+            true,
+            "x\n\n**\n==",
+        ],
+        [
+            "a selection in a table header row",
+            "|  |   \n|---|---|\n| . | x |",
+            [1, 5],
+            "==",
+            null,
+            "==|  |==   \n|---|---|\n| . | x |",
+            [0, 8],
+            true,
+            "|  |   \n|---|---|\n| . | x |",
+        ],
+        [
+            "a selection across quoted lines",
+            ">~😀\n>]-<http://x.y>=*\n>\n> - a",
+            [7, 22],
+            "~",
+            null,
+            ">~😀\n>~]-<http://x.y>=*~\n>\n> - a",
+            [6, 24],
+            true,
+            ">~😀\n>]-<http://x.y>=*\n>\n> - a",
+        ],
+        [
+            "a cursor inside a plain highlight",
+            "a ==b== c",
+            [4, 4],
+            "==",
+            [2, 7],
+            "a b c",
+            [2, 2],
+            false,
+            "a ==b== c",
+        ],
+        [
+            "a cursor inside a plain single-tilde pair",
+            "x ~a~ y",
+            [3, 3],
+            "~",
+            [2, 5],
+            "x a y",
+            [2, 2],
+            false,
+            "x ~a~ y",
+        ],
+        [
+            "a cursor after an escaped equals sign before a highlight",
+            "a\\==b== c",
+            [5, 5],
+            "==",
+            null,
+            "a\\=\\===b==\\=\\= c",
+            [5, 10],
+            true,
+            "a\\=\\=b\\=\\= c",
+        ],
+    ])(
+        "must read and toggle %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            expectedCheck,
+            expectedDoc,
+            expectedSelection,
+            activeAfter,
+            expectedAgain,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+                expectedSelection,
+            ]);
+            expect(checkBlock(editor, style) !== null).toBe(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
+        },
+    );
+
+    it.each<[string, string, [number, number], string]>([
+        ["a stray double tilde that a new pair would close", "> ~~<b>😀 ==\n>", [11, 11], "~"],
+    ])("must insert nothing for %s", (_name, document, [anchor, head], style) => {
+        expect.assertions(3);
+
+        const editor = getEditor(document, { anchor, head });
+        expect(checkBlock(editor, style)).toBeNull();
+
+        toggleBlock(editor, style);
+        expect(editor.state.doc.toString()).toBe(document);
+        expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([[anchor, head]]);
+    });
+});

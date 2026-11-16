@@ -259,7 +259,11 @@ const scanTextPairs = (
             return false;
         },
     });
-    const text = state.sliceDoc(scope.from, scope.to);
+    // A continuation line's prefix (quote markers, indentation) is no inline text: blanked, the
+    // line's text follows whitespace, as in a parse of the content alone (`wrapsRender`).
+    const text = state
+        .sliceDoc(scope.from, scope.to)
+        .replace(/\n(?:[ \t]*>)*[ \t]*/g, (prefix) => "\n" + " ".repeat(prefix.length - 1));
     return markerTextPairs(text, literal, characters).map(([open, close]) => [
         scope.from + open,
         scope.from + close,

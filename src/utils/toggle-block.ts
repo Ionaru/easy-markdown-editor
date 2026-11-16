@@ -24,6 +24,7 @@ import {
 } from "./markdown-blocks.js";
 import {
     atomAround,
+    backslashesBefore,
     cached,
     charAfter,
     charAt,
@@ -766,6 +767,9 @@ const emptyPairReads = (
     if (!isMarkdownMarker(marker)) {
         const own = (char: string) => char !== "" && marker.includes(char);
         if (own(charBefore(state, at)) || own(charAfter(state, at))) return false;
+        // Configured `~`'s pair is a `~~` run, which can close a strikethrough with a stray `~~`
+        // (R4g reads that span instead, R2d).
+        if (parsedVariant(marker) && block && joinsSpan(state, block, at, 0, marker)) return false;
         // Splitting a run of backticks makes code around the pair (`` `==|==` ``, R2e).
         const splits = charAt(state, at - 1) === "`" && charAt(state, at) === "`";
         return !splits || !joinsCode(state, at, marker);
@@ -1189,6 +1193,9 @@ const findEmptyPair = (
     // not inside a code span or other literal text.
     if (!isMarkdownMarker(characters)) {
         if (inLiteral(tree, cursor)) return null;
+        // R2d: in a marker of a parsed span with text (`~~a\n~|~` closes a strikethrough, which
+        // configured `~` reads as its own, R4g), that span reads instead.
+        if (markerAround(state, tree, cursor)) return null;
         return findEmptyTextPair(state, cursor, characters);
     }
     const atom = atomAround(tree, cursor);
@@ -1317,20 +1324,28 @@ const findSyntaxPair = (
 
 /**
  * The selection, plus the selection moved past the marker characters at its edges. A cursor in
- * front of `***foo***` stands in both the italic and the bold span.
+ * front of `***foo***` stands in both the italic and the bold span. With `unescaped`, an escaped
+ * character is text, which it doesn't move past.
  */
-const selectionVariants = (state: EditorState, range: Span): [number, number][] => {
+const selectionVariants = (
+    state: EditorState,
+    range: Span,
+    unescaped = false,
+): [number, number][] => {
     const variants: [number, number][] = [[range.from, range.to]];
+    const marker = (position: number) =>
+        isMarkerCharacter(charAt(state, position)) &&
+        !(unescaped && backslashesBefore(state, position, 0) % 2 === 1);
     let { from, to } = range;
     if (from === to) {
-        while (isMarkerCharacter(charAt(state, to))) to++;
+        while (marker(to)) to++;
         variants.push([to, to]);
-        while (from > 0 && isMarkerCharacter(charAt(state, from - 1))) from--;
+        while (from > 0 && marker(from - 1)) from--;
         variants.push([from, from]);
         return variants;
     }
-    while (from < to && isMarkerCharacter(charAt(state, from))) from++;
-    while (to > from && isMarkerCharacter(charAt(state, to - 1))) to--;
+    while (from < to && marker(from)) from++;
+    while (to > from && marker(to - 1)) to--;
     if (from < to) variants.push([from, to]);
     return variants;
 };
@@ -1349,10 +1364,18 @@ const findTextPair = (
         ? { from: Math.min(part.block.from, part.from), to: Math.max(part.block.to, part.to) }
         : state.doc.lineAt(part.from);
     const length = characters.length;
+    const pairs = textPairs(state, tree, scope, characters);
+    // The part as it is first, then moved past the marker characters at its edges (rule 1), the
+    // innermost pair that holds it; an escaped character is text, which it doesn't move past.
     let best: [number, number] | null = null;
-    for (const [open, close] of textPairs(state, tree, scope, characters)) {
-        if (open > part.from || part.to > close + length) continue;
-        if (!best || close - open < best[1] - best[0]) best = [open, close];
+    for (const [index, [from, to]] of selectionVariants(state, part, true).entries()) {
+        // A part with no marker character at its edges moves nowhere.
+        if (index > 0 && from === part.from && to === part.to) continue;
+        for (const [open, close] of pairs) {
+            if (open > from || to > close + length) continue;
+            if (!best || close - open < best[1] - best[0]) best = [open, close];
+        }
+        if (best) break;
     }
     if (!best) return null;
     return {
