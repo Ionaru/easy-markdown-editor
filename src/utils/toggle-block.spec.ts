@@ -739,11 +739,11 @@ describe("a single-character style inside a doubled pair", () => {
     );
 
     it.each<[string, string, number, string, string, number, number]>([
-        ["italic in bold", "**a *x* b**", 6, "*", "**a x b**", 4, 5],
-        ["italic in bold and strikethrough", "**~~*x*~~**", 6, "*", "**~~x~~**", 4, 5],
-        ["two-character content", "**a *xy* b**", 6, "*", "**a xy b**", 4, 6],
-        ["underscore in underscore bold", "__a _x_ b__", 6, "_", "__a x b__", 4, 5],
-        ["underscore in strikethrough", "__~~_x_~~__", 6, "_", "__~~x~~__", 4, 5],
+        ["italic in bold", "**a *x* b**", 6, "*", "**a x b**", 5, 5],
+        ["italic in bold and strikethrough", "**~~*x*~~**", 6, "*", "**~~x~~**", 5, 5],
+        ["two-character content", "**a *xy* b**", 6, "*", "**a xy b**", 5, 5],
+        ["underscore in underscore bold", "__a _x_ b__", 6, "_", "__a x b__", 5, 5],
+        ["underscore in strikethrough", "__~~_x_~~__", 6, "_", "__~~x~~__", 5, 5],
     ])(
         "must remove only the single-character pair (%s)",
         (_name, document, anchor, characters, expectedDoc, expectedFrom, expectedTo) => {
@@ -763,7 +763,7 @@ describe("a single-character style inside a doubled pair", () => {
         const editor = getEditor("**a *x* b**", { anchor: 6 });
         toggleBlock(editor, "*");
         expect(editor.state.doc.toString()).toBe("**a x b**");
-        expect(editor.state.selection.main.from).toBe(4);
+        expect(editor.state.selection.main.from).toBe(5);
         expect(editor.state.selection.main.to).toBe(5);
         expect(checkBlock(editor, "*")).toBeNull();
 
@@ -932,8 +932,8 @@ describe("multiple selection ranges", () => {
             { from: 0, to: 3, content: "a" },
             "a b",
             [
-                [0, 1],
-                [2, 3],
+                [0, 0],
+                [2, 2],
             ],
         ],
         [
@@ -948,7 +948,7 @@ describe("multiple selection ranges", () => {
             { from: 0, to: 5, content: "a" },
             "a **b**",
             [
-                [0, 1],
+                [1, 1],
                 [2, 7],
             ],
         ],
@@ -996,7 +996,7 @@ describe("multiple selection ranges", () => {
             null,
             "a *b*",
             [
-                [0, 1],
+                [0, 0],
                 [2, 5],
             ],
         ],
@@ -1017,7 +1017,7 @@ describe("multiple selection ranges", () => {
 
     it.each<[string, string, number, BlockMatch | null, string, number, number]>([
         ["cursor after a word", "a b", 1, null, "*a* b", 0, 3],
-        ["cursor in italic", "*a*", 1, { from: 0, to: 3, content: "a" }, "a", 0, 1],
+        ["cursor in italic", "*a*", 1, { from: 0, to: 3, content: "a" }, "a", 0, 0],
         ["cursor inside an empty bold pair", "****", 2, null, "******", 3, 3],
         ["cursor after trailing space", "hello ", 6, null, "hello **", 7, 7],
     ])(
@@ -1057,8 +1057,8 @@ describe("reading styles from the markdown parse", () => {
             "`",
             { from: 0, to: 7, content: " foo " },
             " foo ",
-            0,
-            5,
+            2,
+            2,
         ],
         [
             "italic in bold italic",
@@ -1068,8 +1068,8 @@ describe("reading styles from the markdown parse", () => {
             "*",
             { from: 0, to: 9, content: "**foo**" },
             "**foo**",
-            0,
-            7,
+            4,
+            4,
         ],
         [
             "italic after an opening marker with text before it",
@@ -1080,7 +1080,7 @@ describe("reading styles from the markdown parse", () => {
             { from: 4, to: 7, content: "x" },
             "**a x b**",
             4,
-            5,
+            4,
         ],
         [
             "cursor between two italic-looking spans",
@@ -1090,8 +1090,8 @@ describe("reading styles from the markdown parse", () => {
             "*",
             { from: 0, to: 10, content: "foo**bar" },
             "foo**bar",
-            0,
-            8,
+            4,
+            4,
         ],
         [
             "code span next to the cursor inside bold",
@@ -1101,8 +1101,8 @@ describe("reading styles from the markdown parse", () => {
             "`",
             { from: 2, to: 5, content: "a" },
             "**a**",
-            2,
-            3,
+            0,
+            0,
         ],
         [
             "custom style with the cursor before the pair",
@@ -1113,7 +1113,7 @@ describe("reading styles from the markdown parse", () => {
             { from: 2, to: 7, content: "a" },
             "x a y",
             2,
-            3,
+            2,
         ],
         [
             "italic across two lines",
@@ -1123,7 +1123,7 @@ describe("reading styles from the markdown parse", () => {
             "*",
             { from: 0, to: 5, content: "a\nb" },
             "a\nb",
-            0,
+            3,
             3,
         ],
     ])(
@@ -1167,8 +1167,8 @@ describe("reading styles from the markdown parse", () => {
             "**",
             { from: 10, to: 17, content: "foo" },
             "Some text foo more",
-            10,
-            13,
+            11,
+            11,
         ],
         [
             "empty strikethrough pair in bold",
@@ -1203,7 +1203,7 @@ describe("reading styles from the markdown parse", () => {
             { from: 0, to: 5, content: "a" },
             "a b",
             0,
-            1,
+            0,
         ],
     ])(
         "must keep unchanged behaviour (%s)",
@@ -1364,8 +1364,8 @@ describe("what a new pair wraps", () => {
             "**",
             { from: 10, to: 17, content: "foo" },
             "Some text foo more",
-            10,
-            13,
+            11,
+            11,
         ],
     ])(
         "must wrap the right target (%s)",
@@ -1409,7 +1409,7 @@ describe("a new pair must parse", () => {
         ["a **b** c", "a **b** c", 0, undefined, "**", null, "**a** **b** c", 0, 5],
         ["see [link](u)", "see [link](u)", 7, undefined, "**", null, "see [**link**](u)", 5, 13],
         ["*a *b* c*", "*a *b* c*", 0, undefined, "~~", null, "~~*a *b* c*~~", 0, 13],
-        ["*a*_b_", "*a*_b_", 5, undefined, "*", { from: 3, to: 6, content: "b" }, "*a*b", 3, 4],
+        ["*a*_b_", "*a*_b_", 5, undefined, "*", { from: 3, to: 6, content: "b" }, "*a*b", 4, 4],
     ])(
         "must give a pair that parses (%s)",
         (_name, document, anchor, head, style, expectedCheck, expectedDoc, from, to) => {
@@ -2456,8 +2456,8 @@ describe("custom markers", () => {
             "==",
             [0, 11],
             "foo\nbar",
-            0,
-            7,
+            6,
+            6,
         ],
         [
             "a single-tilde span is read as strikethrough and loses its tildes",
@@ -2468,7 +2468,7 @@ describe("custom markers", () => {
             [2, 5],
             "a b c",
             2,
-            3,
+            2,
         ],
         [
             "a configured single tilde pairs by its text",
@@ -2478,8 +2478,8 @@ describe("custom markers", () => {
             "~",
             [2, 11],
             "a foo bar c",
-            2,
-            9,
+            5,
+            5,
         ],
         [
             "a caret after an italic span is merged into it",
@@ -2690,7 +2690,7 @@ describe("large documents", () => {
             "**",
             [3000004, 3000012],
             "end last word",
-            [3000004, 3000008],
+            [3000006, 3000006],
         ],
         [
             "bold read and removed in a lazy line after 100000 list items",
@@ -2701,7 +2701,7 @@ describe("large documents", () => {
             "**",
             [1800004, 1800012],
             "end last word",
-            [1800004, 1800008],
+            [1800006, 1800006],
         ],
         [
             "italic read and removed across a line break",
@@ -2712,7 +2712,7 @@ describe("large documents", () => {
             "*",
             [3000002, 3000007],
             "x a\nb y",
-            [3000002, 3000005],
+            [3000002, 3000002],
         ],
         [
             "a code span read and removed",
@@ -2723,7 +2723,7 @@ describe("large documents", () => {
             "`",
             [3000004, 3000010],
             "end code word",
-            [3000004, 3000008],
+            [3000006, 3000006],
         ],
         [
             "a selected strikethrough read and removed",
@@ -2745,7 +2745,7 @@ describe("large documents", () => {
             "*",
             [3000004, 3000008],
             "end it word",
-            [3000004, 3000006],
+            [3000005, 3000005],
         ],
     ])(
         "must read and toggle a style the parser has not reached (%s)",
@@ -2812,6 +2812,164 @@ describe("large documents", () => {
             expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
                 expectedRanges,
             );
+        },
+    );
+});
+
+describe("toggling off keeps the cursor", () => {
+    it.each<
+        [string, string, number, number, string, [number, number] | null, string, number, number]
+    >([
+        [
+            "cursor between the markers of a pair inside bold",
+            "**x *a ** b* y**",
+            8,
+            8,
+            "**",
+            [0, 16],
+            "x *a ** b* y",
+            6,
+            6,
+        ],
+        [
+            "cursor in a double-backtick code span",
+            "x ``a`b`` y",
+            5,
+            5,
+            "`",
+            [2, 9],
+            "x a`b y",
+            3,
+            3,
+        ],
+        [
+            "strikethrough between italic markers",
+            "a *~~*word*~~* b",
+            8,
+            8,
+            "~~",
+            [3, 13],
+            "a *word* b",
+            5,
+            5,
+        ],
+        [
+            "selection around a bold word and a space",
+            "x **b** y",
+            2,
+            8,
+            "**",
+            [2, 7],
+            "x b y",
+            2,
+            4,
+        ],
+        [
+            "cursor at the end of a bold word",
+            "say **hello** there",
+            11,
+            11,
+            "**",
+            [4, 13],
+            "say hello there",
+            9,
+            9,
+        ],
+        [
+            "underscore bold read as bold",
+            "say __bold__ now",
+            7,
+            7,
+            "**",
+            [4, 12],
+            "say bold now",
+            5,
+            5,
+        ],
+        [
+            "custom style after an empty pair",
+            "a ==== b (==c==)",
+            12,
+            12,
+            "==",
+            [10, 15],
+            "a ==== b (c)",
+            10,
+            10,
+        ],
+        [
+            "strikethrough in a table cell, cursor after the next pipe",
+            "| a ~~b~~ | b |\n|-|-|",
+            11,
+            11,
+            "~~",
+            [4, 9],
+            "| a b | b |\n|-|-|",
+            7,
+            7,
+        ],
+        ["italic removed from bold italic", "***a***", 4, 4, "_", [0, 7], "**a**", 3, 3],
+    ])(
+        "must leave the range where it was in the text (%s)",
+        (
+            _name,
+            document,
+            anchor,
+            head,
+            style,
+            expectedCheck,
+            expectedDoc,
+            expectedFrom,
+            expectedTo,
+        ) => {
+            expect.assertions(4);
+
+            const editor = getEditor(document, { anchor, head });
+            const match = checkBlock(editor, style);
+            expect(match ? [match.from, match.to] : null).toEqual(expectedCheck);
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.main.from).toBe(expectedFrom);
+            expect(editor.state.selection.main.to).toBe(expectedTo);
+        },
+    );
+
+    it("must leave every cursor where it was when two bold words come off", () => {
+        expect.assertions(3);
+
+        const editor = getMultiEditor(
+            "**ab** and **cd**",
+            [
+                [3, 3],
+                [14, 14],
+            ],
+            0,
+        );
+        const match = checkBlock(editor, "**");
+        expect(match ? [match.from, match.to] : null).toEqual([0, 6]);
+        toggleBlock(editor, "**");
+        expect(editor.state.doc.toString()).toBe("ab and cd");
+        expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+            [1, 1],
+            [8, 8],
+        ]);
+    });
+
+    it.each<[string, string, number, number, string, string, number, number]>([
+        ["a cursor after a word", "a b", 1, 1, "*", "*a* b", 0, 3],
+        ["a selection of a word", "foo bar", 4, 7, "~~", "foo ~~bar~~", 4, 11],
+        ["a cursor inside a code fence", "```\ncode\n```", 5, 5, "**", "```\ncode\n```", 5, 5],
+    ])(
+        "must not change what toggling on or a no-op does (%s)",
+        (_name, document, anchor, head, style, expectedDoc, expectedFrom, expectedTo) => {
+            expect.assertions(4);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, style)).toBeNull();
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.main.from).toBe(expectedFrom);
+            expect(editor.state.selection.main.to).toBe(expectedTo);
         },
     );
 });

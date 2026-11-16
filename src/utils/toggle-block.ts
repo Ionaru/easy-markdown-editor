@@ -92,9 +92,7 @@ export const toggleBlock = (editor: EditorView, characters: string) => {
     const changes = state.changes(planChanges(state, tree, plans.flat(), characters, solo));
     const map = positionMap(changes);
     const selection = EditorSelection.create(
-        ranges.map((range, index) =>
-            plannedRange(state, range, plans[index] ?? [], map, characters),
-        ),
+        ranges.map((range, index) => plannedRange(range, plans[index] ?? [], map, characters)),
         state.selection.mainIndex,
     );
     editor.dispatch({ changes, selection });
@@ -547,34 +545,27 @@ const positionMap = (changes: ChangeSet): PositionMap => {
 
 /** The range a toggled selection range becomes: from its first part's result to its last's. */
 const plannedRange = (
-    state: EditorState,
     range: SelectionRange,
     steps: Step[],
     map: PositionMap,
     characters: string,
 ): SelectionRange => {
-    const spans = steps.map((step) => stepResult(state, step, map, characters));
+    // Toggling off keeps a cursor where it was and a selection over the same text (R3a).
+    if (steps.every((step) => step.remove)) {
+        return range.empty
+            ? EditorSelection.cursor(map(range.head, -1))
+            : EditorSelection.range(map(range.anchor, -1), map(range.head, -1));
+    }
+    const spans = steps.map((step) => stepResult(step, map, characters));
     const first = spans[0];
     const last = spans.at(-1);
     if (!first || !last) return EditorSelection.range(map(range.anchor, -1), map(range.head, -1));
     return EditorSelection.range(first.from, last.to);
 };
 
-/** Where a part of a range ends up. */
-const stepResult = (state: EditorState, step: Step, map: PositionMap, characters: string): Span => {
-    const { part, remove, keep, add } = step;
-    if (remove) {
-        // An empty pair (or one holding only other markers) keeps the cursor where it was, so
-        // typing continues inside the remaining markers instead of replacing them.
-        if (
-            part.from === part.to &&
-            !hasWordCharacter(state.sliceDoc(remove.open.to, remove.close.from))
-        ) {
-            const cursor = map(part.from, -1);
-            return { from: cursor, to: cursor };
-        }
-        return { from: map(remove.open.to, 1), to: map(remove.close.from, -1) };
-    }
+/** Where a part of a range that gains a pair or keeps one ends up. */
+const stepResult = (step: Step, map: PositionMap, characters: string): Span => {
+    const { part, keep, add } = step;
     if (keep) return { from: map(keep.open.from, -1), to: map(keep.close.to, 1) };
     if (add && add.from === add.to) {
         const cursor = map(add.from, -1) + characters.length;
