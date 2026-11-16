@@ -1569,3 +1569,235 @@ describe("styling per block", () => {
         },
     );
 });
+
+describe("overlapping ranges", () => {
+    it.each<
+        [
+            string,
+            string,
+            [number, number][],
+            number,
+            string,
+            [number, number] | null,
+            string,
+            number[][],
+        ]
+    >([
+        [
+            "a cursor and a selection inside an empty bold pair",
+            "**",
+            [
+                [1, 2],
+                [1, 1],
+            ],
+            0,
+            "_",
+            null,
+            "_**_",
+            [[0, 4]],
+        ],
+        [
+            "cursors and a selection around an entity and a code span start",
+            "`--&amp;",
+            [
+                [2, 2],
+                [5, 5],
+                [6, 8],
+            ],
+            0,
+            "*",
+            null,
+            "`-**-*&amp;*",
+            [
+                [3, 3],
+                [5, 12],
+            ],
+        ],
+        [
+            "cursors and a selection around an entity, bold",
+            "`--&amp;",
+            [
+                [2, 2],
+                [5, 5],
+                [6, 8],
+            ],
+            0,
+            "**",
+            null,
+            "`-****-**&amp;**",
+            [
+                [4, 4],
+                [7, 16],
+            ],
+        ],
+        [
+            "cursors and a selection around an entity, underscore",
+            "`--&amp;",
+            [
+                [2, 2],
+                [5, 5],
+                [6, 8],
+            ],
+            0,
+            "_",
+            null,
+            "`-__-_&amp;_",
+            [
+                [3, 3],
+                [5, 12],
+            ],
+        ],
+        [
+            "two cursors in one word, italic",
+            "hello world",
+            [
+                [1, 1],
+                [3, 3],
+            ],
+            0,
+            "*",
+            null,
+            "*hello* world",
+            [[0, 7]],
+        ],
+        [
+            "two cursors in one word, bold",
+            "hello world",
+            [
+                [1, 1],
+                [3, 3],
+            ],
+            0,
+            "**",
+            null,
+            "**hello** world",
+            [[0, 9]],
+        ],
+        [
+            "cursors in a link's text and its URL, bold",
+            "[foo](u) x",
+            [
+                [2, 2],
+                [6, 6],
+            ],
+            0,
+            "**",
+            null,
+            "**[foo](u)** x",
+            [[0, 12]],
+        ],
+        [
+            "a selection and a cursor around a code span, italic",
+            "a `b` c",
+            [
+                [0, 3],
+                [4, 4],
+            ],
+            0,
+            "*",
+            null,
+            "*a `b`* c",
+            [[0, 7]],
+        ],
+        [
+            "three selections in one word, bold",
+            "banana split",
+            [
+                [1, 2],
+                [3, 4],
+                [5, 6],
+            ],
+            0,
+            "**",
+            null,
+            "**banana** split",
+            [[0, 10]],
+        ],
+        [
+            "two cursors around punctuation, bold",
+            "foo, bar",
+            [
+                [1, 1],
+                [4, 4],
+            ],
+            0,
+            "**",
+            null,
+            "**foo,** bar",
+            [[0, 8]],
+        ],
+        [
+            "a cursor reads italic, an overlapping selection does not (R2o)",
+            "x *a* y *b* z",
+            [
+                [2, 2],
+                [3, 7],
+            ],
+            0,
+            "*",
+            [2, 5],
+            "x **a* y* *b* z",
+            [[2, 9]],
+        ],
+        [
+            "must not change: a cursor after a word",
+            "a b",
+            [[1, 1]],
+            0,
+            "*",
+            null,
+            "*a* b",
+            [[0, 3]],
+        ],
+        [
+            "must not change: a cursor after a trailing space",
+            "hello ",
+            [[6, 6]],
+            0,
+            "*",
+            null,
+            "hello **",
+            [[7, 7]],
+        ],
+        [
+            "must not change: a cursor touching a cell's text",
+            "| a | b |\n| - | - |\n| cell | x |",
+            [[22, 22]],
+            0,
+            "**",
+            null,
+            "| a | b |\n| - | - |\n| **cell** | x |",
+            [[22, 30]],
+        ],
+        [
+            "must not change: two cursors in two words",
+            "a b",
+            [
+                [0, 0],
+                [2, 2],
+            ],
+            0,
+            "**",
+            null,
+            "**a** **b**",
+            [
+                [0, 5],
+                [6, 11],
+            ],
+        ],
+    ])(
+        "must toggle overlapping ranges as one (%s)",
+        (_name, document, ranges, main, style, expectedCheck, expectedDoc, expectedRanges) => {
+            expect.assertions(3);
+
+            const editor = getMultiEditor(document, ranges, main);
+            const result = checkBlock(editor, style);
+            expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
+                expectedRanges,
+            );
+        },
+    );
+});

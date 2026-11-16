@@ -33,6 +33,8 @@ export interface BlockMatch {
 /** What toggling does to one part: remove the pair it sits in, keep it, or add a pair. */
 interface Step {
     part: Part;
+    /** Where a new pair would go, for a part outside the style. */
+    target: Span | null;
     remove: Pair | null;
     keep: Pair | null;
     add: Wrap | null;
@@ -60,14 +62,16 @@ export const checkBlock = (editor: EditorView, characters: string): BlockMatch |
 };
 
 /**
- * Toggles a block of text to be formatted. Every selection range is toggled on its own.
+ * Toggles a block of text to be formatted. Every selection range is toggled on its own, but
+ * ranges that land on the same pair or text change it once.
  */
 export const toggleBlock = (editor: EditorView, characters: string) => {
     const { state } = editor;
     const { ranges } = state.selection;
     const end = state.doc.lineAt(ranges.at(-1)?.to ?? 0).to;
     const tree = ensureSyntaxTree(state, end, 200) ?? syntaxTree(state);
-    const plans = ranges.map((range) => planRange(state, tree, range, characters));
+    const reads = ranges.map((range) => readParts(state, tree, range, characters, true));
+    const plans = planRanges(state, tree, reads);
     const changes = state.changes(planChanges(state, tree, plans.flat(), characters));
     const map: PositionMap = (position, assoc = -1) => changes.mapPos(position, assoc);
     const selection = EditorSelection.create(
@@ -81,23 +85,59 @@ export const toggleBlock = (editor: EditorView, characters: string) => {
 };
 
 /**
- * Plans one range: when every part sits in a pair, all of them come off; otherwise the parts
- * without one get a new pair. Code blocks give no parts, so the range is left alone.
+ * Plans the ranges. Ranges whose pairs or targets overlap or touch in one block form a group
+ * (R2o), which toggles like the parts of one range: when every part sits in a pair, all of them come off; otherwise the parts
+ * without one get a new pair and the others stay. Code blocks give no parts, so such a range is
+ * left alone.
  */
-const planRange = (
+const planRanges = (
     state: EditorState,
     tree: Tree,
-    range: SelectionRange,
-    characters: string,
-): Step[] => {
-    const read = readParts(state, tree, range, characters, true);
-    const on = read.length > 0 && read.every(({ pair }) => pair);
-    return read.map(({ part, pair }) => ({
-        part,
-        remove: on ? pair : null,
-        keep: on ? null : pair,
-        add: null,
-    }));
+    reads: { part: Part; pair: Pair | null }[][],
+): Step[][] => {
+    const plans = reads.map((read) =>
+        read.map(({ part, pair }) => ({
+            part,
+            target: pair ? null : findTarget(state, tree, part),
+            remove: pair,
+            keep: null as Pair | null,
+            add: null,
+        })),
+    );
+    const group = plans.map((_, index) => index);
+    const root = (index: number): number => {
+        while (group[index] !== index) index = group[index] ?? index;
+        return index;
+    };
+    const spans = plans.flatMap((steps, index) =>
+        steps.map((step) => {
+            const span = step.remove
+                ? { from: step.remove.open.from, to: step.remove.close.to }
+                : (step.target ?? step.part);
+            return { index, key: step.part.block?.from ?? -1, ...span };
+        }),
+    );
+    spans.sort((a, b) => a.key - b.key || a.from - b.from);
+    let last: (typeof spans)[number] | undefined;
+    for (const span of spans) {
+        if (last && last.key === span.key && span.from <= last.to) {
+            group[root(span.index)] = root(last.index);
+            if (span.to > last.to) last = { ...last, to: span.to };
+        } else {
+            last = span;
+        }
+    }
+    const off = new Set(
+        plans.flatMap((steps, index) => (steps.some((step) => !step.remove) ? [root(index)] : [])),
+    );
+    for (const [index, steps] of plans.entries()) {
+        if (!off.has(root(index))) continue;
+        for (const step of steps) {
+            step.keep = step.remove;
+            step.remove = null;
+        }
+    }
+    return plans;
 };
 
 /** The pair each part of a range sits in; stops at the first part in none unless `all` is set. */
@@ -117,26 +157,56 @@ const readParts = (
     return read;
 };
 
-/** The changes of every step. A pair that several ranges remove goes once. */
+/**
+ * The changes of every step. Pairs that several ranges remove go once, and targets in one block
+ * that overlap or touch get one pair around their union, so ranges never double the markers.
+ */
 const planChanges = (
     state: EditorState,
     tree: Tree,
     steps: Step[],
     characters: string,
 ): ChangeSpec[] => {
-    const adds = steps
+    let adds = steps
         .filter((step) => !step.remove && !step.keep)
-        .map((step) => ({ steps: [step], target: findTarget(state, tree, step.part) }));
-    for (const add of adds) {
-        const { block } = add.steps[0]?.part ?? { block: null };
-        // Outside a block, or empty, a target keeps its text as it is.
-        const wrap =
-            block && add.target.from < add.target.to
-                ? wrapTarget(state, tree, block, add.target, characters)
-                : { ...add.target, merged: [] };
-        for (const step of add.steps) step.add = wrap;
+        .map((step) => ({
+            steps: [step],
+            target: step.target ?? findTarget(state, tree, step.part),
+        }));
+    for (let round = 0; round < 4; round++) {
+        adds = joinTargets(adds);
+        for (const add of adds) {
+            const { block } = add.steps[0]?.part ?? { block: null };
+            // Outside a block, or empty, a target keeps its text as it is.
+            const wrap =
+                block && add.target.from < add.target.to
+                    ? wrapTarget(state, tree, block, add.target, characters)
+                    : { ...add.target, merged: [] };
+            for (const step of add.steps) step.add = wrap;
+        }
+        const wraps = adds.map((add) => ({
+            steps: add.steps,
+            target: add.steps[0]?.add ?? add.target,
+        }));
+        if (joinTargets(wraps).length === wraps.length) break;
+        adds = wraps;
     }
 
+    // Markers the parser doesn't know have no parse to nest by: a pair that one range of a group
+    // keeps inside another range's new pair merges into it, like rule 9's parts (R3d).
+    if (!isMarkdownMarker(characters)) {
+        for (const step of steps) {
+            const pair = step.keep;
+            const wrap = steps.find(
+                (other) =>
+                    pair &&
+                    other.add &&
+                    other.add.from <= pair.open.from &&
+                    pair.close.to <= other.add.to,
+            )?.add;
+            if (pair && wrap && !wrap.merged.includes(pair)) wrap.merged.push(pair);
+        }
+    }
     const specs = new Map<string, ChangeSpec>();
     const remove = ({ from, to }: Span) => specs.set(`${from}-${to}`, { from, to });
     for (const step of steps) {
@@ -165,6 +235,37 @@ const planChanges = (
         }
     }
     return [...specs.values(), ...inserts];
+};
+
+/**
+ * Joins the targets of one block that overlap or touch. An empty target (a cursor where a pair
+ * goes in empty) joins an equal one, or a target it lies inside or at the edge of.
+ */
+const joinTargets = (adds: { steps: Step[]; target: Span }[]) => {
+    const key = (add: { steps: Step[] }) => add.steps[0]?.part.block?.from ?? -1;
+    const sorted = [...adds].sort(
+        (a, b) => key(a) - key(b) || a.target.from - b.target.from || b.target.to - a.target.to,
+    );
+    const joined: { steps: Step[]; target: Span }[] = [];
+    for (const add of sorted) {
+        const last = joined.at(-1);
+        const { from, to } = add.target;
+        const joins =
+            last &&
+            key(last) === key(add) &&
+            (last.target.from === last.target.to
+                ? last.target.from === from && last.target.to === to
+                : from === to
+                  ? last.target.from <= from && from <= last.target.to
+                  : from <= last.target.to);
+        if (last && joins) {
+            last.target = { from: last.target.from, to: Math.max(last.target.to, add.target.to) };
+            last.steps.push(...add.steps);
+        } else {
+            joined.push({ steps: [...add.steps], target: add.target });
+        }
+    }
+    return joined;
 };
 
 /** Maps a position through changes like `ChangeSet.mapPos`. */
