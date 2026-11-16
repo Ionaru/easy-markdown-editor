@@ -2356,3 +2356,191 @@ describe("merging and escaping in new pairs", () => {
         },
     );
 });
+
+describe("custom markers", () => {
+    it.each<
+        [
+            string,
+            string,
+            number,
+            number | undefined,
+            string,
+            [number, number] | null,
+            string,
+            number,
+            number,
+        ]
+    >([
+        [
+            "marker text inside a code span is not paired",
+            "a `x==y==z` b",
+            5,
+            undefined,
+            "==",
+            null,
+            "a ==`x==y==z`== b",
+            2,
+            15,
+        ],
+        [
+            "a heading underline of an empty pair is read as the pair",
+            "Title\n====",
+            8,
+            undefined,
+            "==",
+            [6, 10],
+            "Title\n",
+            6,
+            6,
+        ],
+        [
+            "a single-tilde span next to text is merged into strikethrough",
+            "x ~a~b y",
+            6,
+            undefined,
+            "~~",
+            null,
+            "x ~~ab~~ y",
+            2,
+            8,
+        ],
+        [
+            "a single tilde around a code span merges into strikethrough",
+            "x ~`~a~` y",
+            8,
+            undefined,
+            "~~",
+            null,
+            "x ~~`a~`~~ y",
+            2,
+            10,
+        ],
+        [
+            "marker text in a code span is wrapped whole",
+            "`==a==`",
+            4,
+            undefined,
+            "==",
+            null,
+            "==`==a==`==",
+            0,
+            11,
+        ],
+        [
+            "a selection ending inside a closing bracket widens to the bracket pair",
+            "(a)",
+            2,
+            3,
+            "==",
+            null,
+            "==(a)==",
+            0,
+            7,
+        ],
+        [
+            "a second click on an empty pair removes it",
+            "a ==== b",
+            4,
+            undefined,
+            "==",
+            [2, 6],
+            "a  b",
+            2,
+            2,
+        ],
+        [
+            "a pair across a line break is removed",
+            "==foo\nbar==",
+            8,
+            undefined,
+            "==",
+            [0, 11],
+            "foo\nbar",
+            0,
+            7,
+        ],
+        [
+            "a single-tilde span is read as strikethrough and loses its tildes",
+            "a ~b~ c",
+            3,
+            undefined,
+            "~~",
+            [2, 5],
+            "a b c",
+            2,
+            3,
+        ],
+        [
+            "a configured single tilde pairs by its text",
+            "a ~foo bar~ c",
+            6,
+            undefined,
+            "~",
+            [2, 11],
+            "a foo bar c",
+            2,
+            9,
+        ],
+        [
+            "a caret after an italic span is merged into it",
+            "a *x*^b^",
+            6,
+            undefined,
+            "*",
+            null,
+            "a *x^b^*",
+            2,
+            8,
+        ],
+        [
+            "an unpaired longer run of the marker character is literal",
+            "a ==== b (==c==)",
+            16,
+            undefined,
+            "==",
+            null,
+            "a ==== b ==(c)==",
+            9,
+            16,
+        ],
+    ])(
+        "must pair custom markers by their text (%s)",
+        (_name, document, anchor, head, style, expectedCheck, expectedDoc, from, to) => {
+            expect.assertions(4);
+
+            const editor = getEditor(document, { anchor, head });
+            const check = checkBlock(editor, style);
+            expect(check ? [check.from, check.to] : null).toEqual(expectedCheck);
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.main.from).toBe(from);
+            expect(editor.state.selection.main.to).toBe(to);
+        },
+    );
+
+    it.each<[string, string, [number, number][], string, number[][]]>([
+        [
+            "a cursor and a selection around a tag join into one pair",
+            "bc</b>bc-",
+            [
+                [5, 5],
+                [8, 9],
+            ],
+            "==bc</b>bc-==",
+            [[0, 13]],
+        ],
+    ])(
+        "must pair custom markers by their text with several ranges (%s)",
+        (_name, document, ranges, expectedDoc, expectedRanges) => {
+            expect.assertions(3);
+
+            const editor = getMultiEditor(document, ranges);
+            expect(checkBlock(editor, "==")).toBeNull();
+            toggleBlock(editor, "==");
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
+                expectedRanges,
+            );
+        },
+    );
+});

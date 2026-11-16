@@ -21,6 +21,7 @@ import {
     isMarkNode,
     isMirrored,
     isSpace,
+    LITERAL_NODES,
     nestableContent,
     NODE_STYLES,
     type Pair,
@@ -29,6 +30,7 @@ import {
     styleOf,
     stylePair,
     type SyntaxNode,
+    textPairs,
     type Tree,
 } from "./markdown-inline.js";
 import { findTarget, type Wrap, wrapTarget } from "./pair-target.js";
@@ -207,21 +209,6 @@ const planChanges = (
         adds = wraps;
     }
 
-    // Markers the parser doesn't know have no parse to nest by: a pair that one range of a group
-    // keeps inside another range's new pair merges into it, like rule 9's parts (R3d).
-    if (!isMarkdownMarker(characters)) {
-        for (const step of steps) {
-            const pair = step.keep;
-            const wrap = steps.find(
-                (other) =>
-                    pair &&
-                    other.add &&
-                    other.add.from <= pair.open.from &&
-                    pair.close.to <= other.add.to,
-            )?.add;
-            if (pair && wrap && !wrap.merged.includes(pair)) wrap.merged.push(pair);
-        }
-    }
     const specs = new Map<string, ChangeSpec>();
     const remove = ({ from, to }: Span) => specs.set(`${from}-${to}`, { from, to });
     for (const step of steps) {
@@ -443,7 +430,7 @@ const findPair = (state: EditorState, tree: Tree, part: Part, characters: string
     (part.from === part.to ? findEmptyPair(state, tree, part.from, characters) : null) ??
     (isMarkdownMarker(characters)
         ? findSyntaxPair(state, tree, part, characters)
-        : findTextPair(state, part, characters));
+        : findTextPair(state, tree, part, characters));
 
 /**
  * Reads the run of marker characters around a collapsed cursor as nested empty pairs, as the
@@ -460,7 +447,12 @@ const findEmptyPair = (
     cursor: number,
     characters: string,
 ): Pair | null => {
-    if (!isMarkdownMarker(characters)) return null;
+    // Markers the parser doesn't know are plain text to it (`[*]|[*]` may parse as a link), but
+    // not inside a code span or other literal text.
+    if (!isMarkdownMarker(characters)) {
+        if (inLiteral(tree, cursor)) return null;
+        return findEmptyTextPair(state, cursor, characters);
+    }
     const atom = atomAround(tree, cursor);
     if (atom && !isMarkerText(state.sliceDoc(atom.from, atom.to))) return null;
     if (markerAround(state, tree, cursor)) return null;
@@ -503,6 +495,14 @@ const findEmptyPair = (
     return null;
 };
 
+/** A position strictly inside a code span or other literal node. */
+const inLiteral = (tree: Tree, position: number): boolean => {
+    for (let node: SyntaxNode | null = tree.resolveInner(position, 1); node; node = node.parent) {
+        if (LITERAL_NODES.has(node.name) && node.from < position && position < node.to) return true;
+    }
+    return false;
+};
+
 /**
  * A side of an empty pair that ends its block's content: whitespace or the line's edge, a table
  * pipe, or (before it) nothing but block markers on the line (`>**|**`, `-**|**`). The toolbar's
@@ -514,6 +514,24 @@ const atContentEdge = (state: EditorState, position: number, side: -1 | 1): bool
     if (side > 0) return false;
     const line = state.doc.lineAt(position);
     return /^(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)]))*[ \t]*$/.test(state.sliceDoc(line.from, position));
+};
+
+/** An empty pair of configured marker text around the cursor (`==|==`). */
+const findEmptyTextPair = (state: EditorState, cursor: number, characters: string): Pair | null => {
+    const length = characters.length;
+    if (state.sliceDoc(cursor - length, cursor) !== characters) return null;
+    if (state.sliceDoc(cursor, cursor + length) !== characters) return null;
+    const before = charBefore(state, cursor - length);
+    const after = charAfter(state, cursor + length);
+    const own = (char: string) => char !== "" && characters.includes(char);
+    if (own(before) || own(after)) return null;
+    const edges =
+        atContentEdge(state, cursor - length, -1) && atContentEdge(state, cursor + length, 1);
+    if (!isMirrored(before, after) && !edges) return null;
+    return {
+        open: { from: cursor - length, to: cursor },
+        close: { from: cursor, to: cursor + length },
+    };
 };
 
 /**
@@ -564,29 +582,29 @@ const selectionVariants = (state: EditorState, range: Span): [number, number][] 
 };
 
 /**
- * Matches markers the parser doesn't know (`==`) as the nearest pair around the part on its
- * line. The markers themselves count as inside, so `|==a==` reads as marked.
+ * Matches markers the parser doesn't know (`==`) as the innermost pair around the part in its
+ * block. The markers themselves count as inside, so `|==a==` reads as marked.
  */
-const findTextPair = (state: EditorState, part: Part, characters: string): Pair | null => {
-    const line = state.doc.lineAt(part.from);
-    if (part.to > line.to) return null;
-    const text = line.text;
+const findTextPair = (
+    state: EditorState,
+    tree: Tree,
+    part: Part,
+    characters: string,
+): Pair | null => {
+    const scope = part.block
+        ? { from: Math.min(part.block.from, part.from), to: Math.max(part.block.to, part.to) }
+        : state.doc.lineAt(part.from);
     const length = characters.length;
-    const from = part.from - line.from;
-    const to = part.to - line.from;
-    let open = text.lastIndexOf(characters, from);
-    while (open !== -1) {
-        const close = text.indexOf(characters, Math.max(open + length, to - length));
-        const content = close === -1 ? "" : text.slice(open + length, close);
-        if (content !== "" && !/^\s|\s$/.test(content)) {
-            return {
-                open: { from: line.from + open, to: line.from + open + length },
-                close: { from: line.from + close, to: line.from + close + length },
-            };
-        }
-        open = open > 0 ? text.lastIndexOf(characters, open - 1) : -1;
+    let best: [number, number] | null = null;
+    for (const [open, close] of textPairs(state, tree, scope, characters)) {
+        if (open > part.from || part.to > close + length) continue;
+        if (!best || close - open < best[1] - best[0]) best = [open, close];
     }
-    return null;
+    if (!best) return null;
+    return {
+        open: { from: best[0], to: best[0] + length },
+        close: { from: best[1], to: best[1] + length },
+    };
 };
 
 /**

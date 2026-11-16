@@ -23,6 +23,7 @@ import {
     isSpace,
     isWordCharacter,
     LITERAL_NODES,
+    markerTextPairs,
     nestableContent,
     NODE_STYLES,
     type Pair,
@@ -31,6 +32,7 @@ import {
     styleOf,
     stylePair,
     type SyntaxNode,
+    textPairs,
     type Tree,
 } from "./markdown-inline.js";
 
@@ -266,7 +268,8 @@ const isAtEmptyPoint = (state: EditorState, cursor: number): boolean => {
  * since CommonMark reads touching markers of one character as one run (italic on the code in
  * `` **a**`b` `` gives `` ***a**`b`* ``), then grows to the whitespace-delimited token (`*(*a)`
  * can't parse, `*(a)*` can), and when unmatched markers in the token break that, only over the
- * letters that touch it. Markers the parser doesn't know (`==`) wrap the target as it is.
+ * letters that touch it. Markers the parser doesn't know (`==`) widen the same way until GFM's
+ * flanking rules read their pair (R3k: `==(==a)` can't pair, `==(a)==` can).
  */
 export const wrapTarget = (
     state: EditorState,
@@ -276,7 +279,8 @@ export const wrapTarget = (
     characters: string,
 ): Wrap => {
     const plain = planWrap(state, tree, block, target, characters);
-    if (!isMarkdownMarker(characters)) return plain;
+    // Markers the parser doesn't know pair by the GFM flanking rules too (R3k), but get no escapes.
+    const escapes = isMarkdownMarker(characters) ? [false, true] : [false];
     const options = [
         () => target,
         () => widenOverNeighbours(state, tree, block, target, characters),
@@ -290,7 +294,7 @@ export const wrapTarget = (
     for (const exact of [true, false]) {
         for (const [index, next] of options.entries()) {
             const option = (targets[index] ??= next());
-            for (const escape of [false, true]) {
+            for (const escape of escapes) {
                 const wrap = planWrap(state, tree, block, option, characters, escape);
                 if (wrapsRender(state, block, [wrap], characters, exact)[0]) return wrap;
             }
@@ -307,7 +311,7 @@ export const wrapTarget = (
  * marker as its partner (R3f: `2\**3*`). Code takes a run of backticks that no stray run in the
  * block and no run in the target can close (R3g), with a space inside when the code starts or
  * ends with a backtick; with `escape`, a stray run touching the target gets backslashes instead
- * (`` `e`\` ``). Markers the parser doesn't know go around the target as it is.
+ * (`` `e`\` ``). Markers the parser doesn't know merge their text pairs inside the target.
  */
 export const planWrap = (
     state: EditorState,
@@ -328,7 +332,19 @@ export const planWrap = (
         merged: [] as Pair[],
         escapes: [] as number[],
     };
-    if (target.from === target.to || !isMarkdownMarker(characters)) return wrap;
+    if (target.from === target.to) return wrap;
+    if (!isMarkdownMarker(characters)) {
+        // Marker text pairs inside the target merge too (`==a== b` + `==` gives `==a b==`).
+        const length = characters.length;
+        for (const [open, close] of textPairs(state, tree, block, characters)) {
+            if (open < target.from || target.to < close + length) continue;
+            wrap.merged.push({
+                open: { from: open, to: open + length },
+                close: { from: close, to: close + length },
+            });
+        }
+        return wrap;
+    }
     wrap.merged = innerPairs(state, tree, target, characters).filter(
         (pair) => !uncoversBlock(state, block, target, pair),
     );
@@ -543,7 +559,8 @@ const widenToToken = (state: EditorState, tree: Tree, block: Span, target: Span)
  * Parses a block's content once with every new pair in `wraps` (and any empty pair) in place, to
  * see which pairs hold: each must read as a span of the style that takes part of each of its
  * markers (`*` + `**~b~**` reads as `*(**~b~**)*`), or with `exact`, whose markers are exactly
- * the new ones. The content leaves out the prefixes of
+ * the new ones. Markers the parser doesn't know must pair by `markerTextPairs`. The content
+ * leaves out the prefixes of
  * continuation lines (quote markers, list indentation), which would otherwise read as code or
  * quotes on their own.
  */
@@ -618,6 +635,21 @@ export const wrapsRender = (
         }
         text += state.sliceDoc(position, end);
         if (line.to >= block.to) break;
+    }
+    if (!isMarkdownMarker(characters)) {
+        const literal: Span[] = [];
+        parser.parse(text).iterate({
+            enter: (ref) => {
+                if (!LITERAL_NODES.has(ref.name)) return;
+                literal.push({ from: ref.from, to: ref.to });
+                return false;
+            },
+        });
+        const pairs = markerTextPairs(text, literal, characters);
+        return wraps.map((wrap, index) => {
+            const close = (closes[index] ?? 0) - wrap.marker.length;
+            return pairs.some((pair) => pair[0] === opens[index] && pair[1] === close);
+        });
     }
     const style = styleOf(characters);
     const found = wraps.map(() => false);

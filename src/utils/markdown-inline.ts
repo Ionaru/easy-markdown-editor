@@ -21,8 +21,11 @@ export type Tree = ReturnType<typeof syntaxTree>;
 
 export type SyntaxNode = ReturnType<Tree["resolve"]>;
 
-/** Characters that markdown's inline styles are made of. */
-const MARKER_CHARACTERS = new Set(["*", "_", "~", "`", "^"]);
+/**
+ * Characters that markdown's inline styles are made of. `^` is not one: the preview doesn't
+ * render Lezer's superscript, so it is plain text to the toolbar.
+ */
+const MARKER_CHARACTERS = new Set(["*", "_", "~", "`"]);
 
 export const isMarkerCharacter = (char: string): boolean => MARKER_CHARACTERS.has(char);
 
@@ -52,31 +55,33 @@ export const charAfter = (state: EditorState, position: number): string => {
     return /^[\ud800-\udbff][\udc00-\udfff]$/.test(text) ? text : text.slice(0, 1);
 };
 
-/** Markers the parser knows as inline styles. Others are matched as plain text. */
+/**
+ * Markers the parser knows as inline styles. Others are matched as plain text, and so are a
+ * single `~` or `^`: Lezer's subscript and superscript don't match how the preview renders them.
+ */
 export const isMarkdownMarker = (characters: string): boolean => styleOf(characters) !== null;
 
 /**
  * The style a marker stands for. Its variants read as the same style (R3b): `*` and `_` are
- * italic, `**` and `__` bold, any run of backticks code, `~~` strikethrough, `~` subscript and
- * `^` superscript.
+ * italic, `**` and `__` bold, any run of backticks code, and `~~` strikethrough.
  */
 export const styleOf = (marker: string): string | null => {
     if (/^[*_]$/.test(marker)) return "italic";
     if (/^(\*\*|__)$/.test(marker)) return "bold";
     if (/^`+$/.test(marker)) return "code";
-    if (marker === "~~") return "strikethrough";
-    if (marker === "~") return "subscript";
-    return marker === "^" ? "superscript" : null;
+    return marker === "~~" ? "strikethrough" : null;
 };
 
-/** The style of each styled node. */
+/**
+ * The style of each styled node. The preview renders a single-tilde span (Lezer's subscript) as
+ * strikethrough (R2h); superscript isn't a toolbar style.
+ */
 export const NODE_STYLES: Record<string, string> = {
     Emphasis: "italic",
     StrongEmphasis: "bold",
     InlineCode: "code",
     Strikethrough: "strikethrough",
-    Subscript: "subscript",
-    Superscript: "superscript",
+    Subscript: "strikethrough",
 };
 
 const BRACKETS: Record<string, string> = { "(": ")", "[": "]", "{": "}", "<": ">" };
@@ -122,6 +127,72 @@ export const LITERAL_NODES = new Set([
     "Comment",
     "LinkTitle",
 ]);
+
+/**
+ * Pairs of marker text in `text` the way GFM pairs `~~` (R3k), as offsets of each pair's two
+ * markers: marker text that overlaps a span of `literal` (code spans and other literal nodes)
+ * doesn't count, nor does a run of the marker's character longer than the marker; an occurrence
+ * opens when it is left-flanking and closes when it is right-flanking, and a closer takes the
+ * nearest open opener.
+ */
+export const markerTextPairs = (
+    text: string,
+    literal: Span[],
+    characters: string,
+): [number, number][] => {
+    const length = characters.length;
+    const repeated = characters.split("").every((char) => char === characters.charAt(0));
+    const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
+    const pairs: [number, number][] = [];
+    const open: number[] = [];
+    for (let at = text.indexOf(characters); at !== -1;) {
+        let end = at + length;
+        if (repeated) {
+            let start = at;
+            while (text.charAt(start - 1) === characters.charAt(0)) start--;
+            while (text.charAt(end) === characters.charAt(0)) end++;
+            if (end - start !== length) {
+                at = text.indexOf(characters, end);
+                continue;
+            }
+        }
+        const inLiteral = literal.some((node) => node.from < at + length && at < node.to);
+        const before = text.charAt(at - 1);
+        const after = text.charAt(end);
+        const left =
+            !isSpace(after) && (!isPunctuation(after) || isSpace(before) || isPunctuation(before));
+        const right =
+            !isSpace(before) && (!isPunctuation(before) || isSpace(after) || isPunctuation(after));
+        if (!inLiteral && right && open.length > 0) pairs.push([open.pop() ?? at, at]);
+        else if (!inLiteral && left) open.push(at);
+        at = text.indexOf(characters, end);
+    }
+    return pairs;
+};
+
+/** Pairs of marker text in a span of the document (`markerTextPairs`), as document positions. */
+export const textPairs = (
+    state: EditorState,
+    tree: Tree,
+    scope: Span,
+    characters: string,
+): [number, number][] => {
+    const literal: Span[] = [];
+    tree.iterate({
+        from: scope.from,
+        to: scope.to,
+        enter: (ref) => {
+            if (!LITERAL_NODES.has(ref.name)) return;
+            literal.push({ from: ref.from - scope.from, to: ref.to - scope.from });
+            return false;
+        },
+    });
+    const text = state.sliceDoc(scope.from, scope.to);
+    return markerTextPairs(text, literal, characters).map(([open, close]) => [
+        scope.from + open,
+        scope.from + close,
+    ]);
+};
 
 /** The length of the run of backslashes that ends at a position. */
 export const backslashesBefore = (state: EditorState, position: number, limit: number): number => {
