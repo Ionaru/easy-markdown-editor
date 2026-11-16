@@ -113,6 +113,16 @@ export const stylePair = (
     return { open: { from: open.from, to: open.to }, close: { from: close.from, to: close.to } };
 };
 
+/** Nodes whose text is literal: marker text inside them is no marker. */
+export const LITERAL_NODES = new Set([
+    "InlineCode",
+    "Autolink",
+    "URL",
+    "HTMLTag",
+    "Comment",
+    "LinkTitle",
+]);
+
 /** The length of the run of backslashes that ends at a position. */
 export const backslashesBefore = (state: EditorState, position: number, limit: number): number => {
     let run = 0;

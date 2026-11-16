@@ -1398,8 +1398,8 @@ describe("a new pair must parse", () => {
     >([
         ["**a**`b`", "**a**`b`", 7, undefined, "*", null, "***a**`b`*", 0, 10],
         ["`a`*b*", "`a`*b*", 1, undefined, "**", null, "**`a`*b***", 0, 10],
-        ["**Note**`x`", "**Note**`x`", 10, undefined, "**", null, "****Note**`x`**", 0, 15],
-        ["_a_`b`", "_a_`b`", 5, undefined, "_", null, "__a_`b`_", 0, 8],
+        ["**Note**`x`", "**Note**`x`", 10, undefined, "**", null, "**Note`x`**", 0, 11],
+        ["_a_`b`", "_a_`b`", 5, undefined, "_", null, "_a`b`_", 0, 6],
         ["(~~*a*~~)", "(~~*a*~~)", 0, undefined, "~~", null, "~~(*a*)~~", 0, 9],
         ["(`a`)", "(`a`)", 0, undefined, "`", null, "`(a)`", 0, 5],
         ["a*b*c", "a*b*c", 0, undefined, "*", null, "*ab*c", 0, 4],
@@ -1736,8 +1736,8 @@ describe("overlapping ranges", () => {
             0,
             "*",
             [2, 5],
-            "x **a* y* *b* z",
-            [[2, 9]],
+            "x *a y* *b* z",
+            [[2, 7]],
         ],
         [
             "must not change: a cursor after a word",
@@ -2202,6 +2202,152 @@ describe("words and inline atoms", () => {
             const editor = getMultiEditor(document, ranges);
             const result = checkBlock(editor, style);
             expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
+                expectedRanges,
+            );
+        },
+    );
+});
+
+describe("merging and escaping in new pairs", () => {
+    it.each<[string, string, number, number | undefined, string, string, number, number]>([
+        [
+            "same-style span cut by the selection merges",
+            "a **bold** and plain more",
+            6,
+            17,
+            "**",
+            "a **bold and plain** more",
+            2,
+            20,
+        ],
+        [
+            "literal marker before the target is escaped",
+            "2*3 = 6",
+            3,
+            undefined,
+            "*",
+            "2\\**3* = 6",
+            3,
+            6,
+        ],
+        [
+            "literal marker right before the target is escaped",
+            "2*3",
+            2,
+            undefined,
+            "*",
+            "2\\**3*",
+            3,
+            6,
+        ],
+        [
+            "code outside a stray backtick takes a longer run",
+            "Press ` to open the console, then type help",
+            39,
+            43,
+            "`",
+            "Press ` to open the console, then type ``help``",
+            39,
+            47,
+        ],
+        ["other marker form of the same style merges", "__a__ b", 0, 7, "**", "**a b**", 0, 7],
+        [
+            "span cut by the selection merges into one pair",
+            "say **hello** there",
+            4,
+            16,
+            "**",
+            "say **hello there**",
+            4,
+            19,
+        ],
+        ["other marker form of italic merges", "x _a_ b y", 2, 7, "*", "x *a b* y", 2, 7],
+        ["merging across a line break", "one\n**two** x", 0, 11, "**", "**one\ntwo** x", 0, 11],
+        [
+            "marker characters in a code span are never escaped",
+            "*(`**b `",
+            2,
+            undefined,
+            "*",
+            "*\\*(`**b `*",
+            0,
+            11,
+        ],
+        [
+            "two italic spans in the selection merge",
+            "*alpha* *beta*",
+            0,
+            14,
+            "*",
+            "*alpha beta*",
+            0,
+            12,
+        ],
+        ["a plain word is wrapped as before", "a b", 1, undefined, "*", "*a* b", 0, 3],
+        ["a cursor after text gives an empty pair", "hello ", 6, undefined, "*", "hello **", 7, 7],
+        [
+            "table cell is wrapped as before",
+            "| a | b |\n| - | - |\n| cell | x |",
+            22,
+            undefined,
+            "**",
+            "| a | b |\n| - | - |\n| **cell** | x |",
+            22,
+            30,
+        ],
+    ])(
+        "must merge and escape (%s)",
+        (_name, document, anchor, head, style, expectedDoc, from, to) => {
+            expect.assertions(4);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, style)).toBeNull();
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.main.from).toBe(from);
+            expect(editor.state.selection.main.to).toBe(to);
+        },
+    );
+
+    it.each<[string, string, [number, number][], string, string, number[][]]>([
+        [
+            "literal marker run is escaped, not joined",
+            "~~def() )- x",
+            [
+                [4, 4],
+                [9, 10],
+            ],
+            "~~",
+            "\\~\\~~~def~~() ~~)-~~ x",
+            [
+                [4, 11],
+                [14, 20],
+            ],
+        ],
+        [
+            "cursors in two words",
+            "a b",
+            [
+                [0, 0],
+                [2, 2],
+            ],
+            "**",
+            "**a** **b**",
+            [
+                [0, 5],
+                [6, 11],
+            ],
+        ],
+    ])(
+        "must merge and escape several ranges (%s)",
+        (_name, document, ranges, style, expectedDoc, expectedRanges) => {
+            expect.assertions(3);
+
+            const editor = getMultiEditor(document, ranges);
+            expect(checkBlock(editor, style)).toBeNull();
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedDoc);
             expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(

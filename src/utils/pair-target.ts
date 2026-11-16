@@ -4,6 +4,7 @@
  * so that the parser reads it as one span.
  */
 
+import { markdownLanguage } from "@codemirror/lang-markdown";
 import { language } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 
@@ -21,6 +22,7 @@ import {
     isMirrored,
     isSpace,
     isWordCharacter,
+    LITERAL_NODES,
     nestableContent,
     NODE_STYLES,
     type Pair,
@@ -32,9 +34,16 @@ import {
     type Tree,
 } from "./markdown-inline.js";
 
-/** Where a new pair goes: around `from`..`to`, dropping the same-style pairs in `merged`. */
+/**
+ * A new pair: `marker` goes around `from`..`to` (with a space inside each marker when `pad` is
+ * set), the same-style pairs in `merged` go, and a backslash goes before each position in
+ * `escapes`.
+ */
 export interface Wrap extends Span {
+    marker: string;
+    pad: boolean;
     merged: Pair[];
+    escapes: number[];
 }
 
 const WORD_PART = "[\\p{L}\\p{N}\\p{M}\\u200c\\u200d]+";
@@ -257,9 +266,7 @@ const isAtEmptyPoint = (state: EditorState, cursor: number): boolean => {
  * since CommonMark reads touching markers of one character as one run (italic on the code in
  * `` **a**`b` `` gives `` ***a**`b`* ``), then grows to the whitespace-delimited token (`*(*a)`
  * can't parse, `*(a)*` can), and when unmatched markers in the token break that, only over the
- * letters that touch it. At each step, pairs of the same style inside the target make way for
- * the new one when nesting can't parse, since it already gives their text the style
- * (`~~(~~*a*~~)~~` becomes `~~(*a*)~~`). Markers the parser doesn't know go around the target.
+ * letters that touch it. Markers the parser doesn't know (`==`) wrap the target as it is.
  */
 export const wrapTarget = (
     state: EditorState,
@@ -268,22 +275,161 @@ export const wrapTarget = (
     target: Span,
     characters: string,
 ): Wrap => {
-    if (!isMarkdownMarker(characters)) return { ...target, merged: [] };
+    const plain = planWrap(state, tree, block, target, characters);
+    if (!isMarkdownMarker(characters)) return plain;
     const options = [
         () => target,
         () => widenOverNeighbours(state, tree, block, target, characters),
         () => widenToToken(state, tree, block, target),
         () => widenOverWords(state, tree, block, target),
     ];
-    for (const next of options) {
-        const option = next();
-        const plain = { ...option, merged: [] };
-        if (wrapsRender(state, block, [plain], characters)[0]) return plain;
-        const merged = innerPairs(state, tree, option, characters);
-        const wrap = { ...option, merged };
-        if (merged.length > 0 && wrapsRender(state, block, [wrap], characters)[0]) return wrap;
+    const targets: Span[] = [];
+    // First a pair the parser reads with exactly the new markers, then one that shares a marker
+    // with a run next to it (`**` + `*a*` reads as `*(**a**)*`): sharing first would let a
+    // literal run join the new marker (`****_*)a***`) where escaping it (`**\*\*_*)a***`) works.
+    for (const exact of [true, false]) {
+        for (const [index, next] of options.entries()) {
+            const option = (targets[index] ??= next());
+            for (const escape of [false, true]) {
+                const wrap = planWrap(state, tree, block, option, characters, escape);
+                if (wrapsRender(state, block, [wrap], characters, exact)[0]) return wrap;
+            }
+        }
     }
-    return { ...target, merged: [] };
+    return plain;
+};
+
+/**
+ * The new pair around a target, before the parse check. Same-style pairs inside the target always
+ * go, since the new pair styles their text (R3d: `**one** and **two**` becomes
+ * `**one and two**`); with `escape`, each run of the marker's character in or touching the
+ * target that no span owns and no code span holds gets a backslash, since it would take a new
+ * marker as its partner (R3f: `2\**3*`). Code takes a run of backticks that no stray run in the
+ * block and no run in the target can close (R3g), with a space inside when the code starts or
+ * ends with a backtick; with `escape`, a stray run touching the target gets backslashes instead
+ * (`` `e`\` ``). Markers the parser doesn't know go around the target as it is.
+ */
+export const planWrap = (
+    state: EditorState,
+    tree: Tree,
+    block: Span,
+    requested: Span,
+    characters: string,
+    escape = false,
+): Wrap => {
+    const target =
+        isMarkdownMarker(characters) && requested.from < requested.to
+            ? widenOverSameStyle(state, tree, requested, characters)
+            : requested;
+    const wrap = {
+        ...target,
+        marker: characters,
+        pad: false,
+        merged: [] as Pair[],
+        escapes: [] as number[],
+    };
+    if (target.from === target.to || !isMarkdownMarker(characters)) return wrap;
+    wrap.merged = innerPairs(state, tree, target, characters).filter(
+        (pair) => !uncoversBlock(state, block, target, pair),
+    );
+    if (styleOf(characters) !== "code") {
+        if (escape)
+            wrap.escapes = literalsAround(state, tree, block, target, characters.charAt(0), true);
+        return wrap;
+    }
+    // A stray backtick run that touches the target would join the new marker; escaped, it stays
+    // text (`` \```e`` ``). Backticks inside the target become code text, where a backslash is
+    // literal.
+    if (escape) wrap.escapes = literalsAround(state, tree, block, target, "`", false);
+    const escaped = new Set(wrap.escapes);
+    const merged = new Set(wrap.merged.flatMap(({ open, close }) => [open.from, close.from]));
+    const taken = new Set<number>();
+    const inside = state.sliceDoc(target.from, target.to);
+    for (const run of inside.matchAll(/`+/g)) {
+        if (!merged.has(target.from + run.index)) taken.add(run[0].length);
+    }
+    for (const run of strayBackticks(state, tree, block)) {
+        if (run.from >= target.from && run.from < target.to) continue;
+        if (!escaped.has(run.from)) taken.add(run.to - run.from);
+    }
+    let length = characters.length;
+    while (taken.has(length)) length++;
+    wrap.marker = "`".repeat(length);
+    let content = inside;
+    for (const { open, close } of [...wrap.merged].reverse()) {
+        content =
+            content.slice(0, open.from - target.from) +
+            content.slice(open.to - target.from, close.from - target.from) +
+            content.slice(close.to - target.from);
+    }
+    wrap.pad = content.startsWith("`") || content.endsWith("`");
+    return wrap;
+};
+
+/** The runs of backticks in a block that no code span holds (R3g). */
+const strayBackticks = (state: EditorState, tree: Tree, block: Span): Span[] => {
+    const runs: Span[] = [];
+    for (const run of state.sliceDoc(block.from, block.to).matchAll(/`+/g)) {
+        const from = block.from + run.index;
+        if (isLiteral(state, tree, from)) runs.push({ from, to: from + run[0].length });
+    }
+    return runs;
+};
+
+/**
+ * Whether merging a pair would leave block syntax at the start of a line: its marker there goes,
+ * and what follows it opens a quote, list or heading (`_>_` on a continuation line would start a
+ * quote). Such a pair stays, nested in the new one, since rule 9 keeps the blocks as they are.
+ */
+const uncoversBlock = (state: EditorState, block: Span, target: Span, pair: Pair): boolean =>
+    [pair.open, pair.close].some((mark) => {
+        if (mark.from === target.from) return false;
+        const line = state.doc.lineAt(mark.from);
+        if (line.from <= block.from || mark.from !== lineContentStart(block, line)) return false;
+        const rest = state.sliceDoc(mark.to, Math.min(line.to, block.to));
+        const top = markdownLanguage.parser.parse(`x\n${rest}`).topNode;
+        return top.firstChild?.name !== "Paragraph" || top.firstChild.nextSibling !== null;
+    });
+
+/**
+ * A marker character at a position that no parsed span owns, no backslash escapes and no code
+ * span or other literal text holds: a backslash there would change the code's text (R3f), and a
+ * backtick in a code span's content can't close a new code pair (R3g).
+ */
+const isLiteral = (state: EditorState, tree: Tree, position: number): boolean => {
+    for (let node: SyntaxNode | null = tree.resolveInner(position, 1); node; node = node.parent) {
+        if (node.name.endsWith("Mark") || node.name === "Escape" || LITERAL_NODES.has(node.name)) {
+            return false;
+        }
+    }
+    return backslashesBefore(state, position, 0) % 2 === 0;
+};
+
+/**
+ * The literal marker characters in a run that touches a target's edges and, with `inside`, in
+ * the target (R3f).
+ */
+const literalsAround = (
+    state: EditorState,
+    tree: Tree,
+    block: Span,
+    target: Span,
+    char: string,
+    inside: boolean,
+): number[] => {
+    const found = new Set<number>();
+    const walk = (from: number, step: -1 | 1, stop: number) => {
+        for (let at = from; at !== stop && charAt(state, at) === char; at += step) {
+            if (!isLiteral(state, tree, at)) break;
+            found.add(at);
+        }
+    };
+    walk(target.from - 1, -1, block.from - 1);
+    walk(target.to, 1, block.to);
+    for (let at = target.from; inside && at < target.to; at++) {
+        if (charAt(state, at) === char && isLiteral(state, tree, at)) found.add(at);
+    }
+    return [...found].sort((a, b) => a - b);
 };
 
 /** The pairs styled with these markers that lie whole inside the target. */
@@ -299,6 +445,39 @@ const innerPairs = (state: EditorState, tree: Tree, target: Span, characters: st
         },
     });
     return pairs;
+};
+
+/**
+ * Widens a target over the spans of the style right next to it whose markers use the same
+ * character: the new markers would join theirs into one run, which re-pairs (`~~a~~` + `b` would
+ * give `~~a~~~~b~~`, where the first span no longer parses), so they merge instead (Q6, R3d).
+ * A neighbour whose far marker belongs to a longer run stays out (Q3).
+ */
+const widenOverSameStyle = (
+    state: EditorState,
+    tree: Tree,
+    target: Span,
+    characters: string,
+): Span => {
+    const style = styleOf(characters);
+    const char = characters.charAt(0);
+    const neighbour = (position: number, side: -1 | 1): SyntaxNode | null => {
+        if (charAt(state, side < 0 ? position - 1 : position) !== char) return null;
+        for (
+            let node: SyntaxNode | null = tree.resolveInner(position, side);
+            node;
+            node = node.parent
+        ) {
+            if ((side < 0 ? node.to : node.from) !== position) return null;
+            if (NODE_STYLES[node.name] !== style) continue;
+            const outside = side < 0 ? charBefore(state, node.from) : charAt(state, node.to);
+            return outside === char ? null : node;
+        }
+        return null;
+    };
+    const before = neighbour(target.from, -1);
+    const after = neighbour(target.to, 1);
+    return { from: before?.from ?? target.from, to: after?.to ?? target.to };
 };
 
 /** The innermost span a new pair must not cut that holds a position. */
@@ -363,7 +542,8 @@ const widenToToken = (state: EditorState, tree: Tree, block: Span, target: Span)
 /**
  * Parses a block's content once with every new pair in `wraps` (and any empty pair) in place, to
  * see which pairs hold: each must read as a span of the style that takes part of each of its
- * markers (`*` + `**~b~**` reads as `*(**~b~**)*`). The content leaves out the prefixes of
+ * markers (`*` + `**~b~**` reads as `*(**~b~**)*`), or with `exact`, whose markers are exactly
+ * the new ones. The content leaves out the prefixes of
  * continuation lines (quote markers, list indentation), which would otherwise read as code or
  * quotes on their own.
  */
@@ -372,6 +552,7 @@ export const wrapsRender = (
     block: Span,
     wraps: Wrap[],
     characters: string,
+    exact = false,
 ): boolean[] => {
     const parser = state.facet(language)?.parser;
     if (!parser) return wraps.map(() => true);
@@ -395,10 +576,11 @@ export const wrapsRender = (
             });
             return;
         }
+        const space = wrap.pad ? " " : "";
         edits.push({
             at: wrap.from,
             to: wrap.from,
-            insert: characters,
+            insert: wrap.marker + space,
             order: 1,
             wrap: index,
             side: -1,
@@ -406,11 +588,13 @@ export const wrapsRender = (
         edits.push({
             at: wrap.to,
             to: wrap.to,
-            insert: characters,
+            insert: space + wrap.marker,
             order: 0,
             wrap: index,
             side: 1,
         });
+        for (const at of wrap.escapes)
+            edits.push({ at, to: at, insert: "\\", order: 2, wrap: -1, side: 0 });
         for (const { open, close } of wrap.merged) {
             for (const mark of [open, close])
                 edits.push({ at: mark.from, to: mark.to, insert: "", order: 3, wrap: -1, side: 0 });
@@ -444,16 +628,19 @@ export const wrapsRender = (
             for (let at = ref.from; at > ref.from - 3 && at >= 0; at--) {
                 const index = byOpen.get(at);
                 if (index === undefined) continue;
+                const wrap = wraps[index];
                 const close = closes[index] ?? -1;
-                if (ref.from >= at + characters.length) continue;
-                if (ref.to > close || ref.to <= close - characters.length) continue;
+                if (!wrap || ref.from >= at + wrap.marker.length) continue;
+                if (ref.to > close || ref.to <= close - wrap.marker.length) continue;
                 const open = ref.node.firstChild;
                 const last = ref.node.lastChild;
+                const start = opens[index] ?? 0;
                 found[index] ||=
                     open !== null &&
                     last !== null &&
-                    text.slice(open.from, open.to) === characters &&
-                    text.slice(last.from, last.to) === characters;
+                    text.slice(open.from, open.to) === wrap.marker &&
+                    text.slice(last.from, last.to) === wrap.marker &&
+                    (!exact || (open.from === start && last.to === close));
             }
         },
     });

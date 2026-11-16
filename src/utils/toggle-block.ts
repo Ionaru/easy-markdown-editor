@@ -190,13 +190,19 @@ const planChanges = (
             const wrap =
                 block && add.target.from < add.target.to
                     ? wrapTarget(state, tree, block, add.target, characters)
-                    : { ...add.target, merged: [] };
+                    : { ...add.target, marker: characters, pad: false, merged: [], escapes: [] };
             for (const step of add.steps) step.add = wrap;
         }
-        const wraps = adds.map((add) => ({
-            steps: add.steps,
-            target: add.steps[0]?.add ?? add.target,
-        }));
+        const wraps = adds.map((add) => {
+            const wrap = add.steps[0]?.add;
+            const target = wrap
+                ? {
+                      from: Math.min(wrap.from, ...wrap.escapes),
+                      to: Math.max(wrap.to, ...wrap.escapes),
+                  }
+                : add.target;
+            return { steps: add.steps, target };
+        });
         if (joinTargets(wraps).length === wraps.length) break;
         adds = wraps;
     }
@@ -222,8 +228,9 @@ const planChanges = (
         if (!step.remove) continue;
         const block = step.part.block;
         for (const pair of [step.remove, ...redundantPairs(state, tree, block, step.remove)]) {
-            remove(pair.open);
-            remove(pair.close);
+            const [open, close] = removalSpans(state, pair);
+            remove(open);
+            remove(close);
         }
     }
     const inserts: ChangeSpec[] = [];
@@ -236,16 +243,37 @@ const planChanges = (
             inserts.push({ from: wrap.from, insert: characters + characters });
             continue;
         }
+        const space = wrap.pad ? " " : "";
+        // The markers first: an escape at the same place goes after them.
         inserts.push(
-            { from: wrap.from, insert: characters },
-            { from: wrap.to, insert: characters },
+            { from: wrap.from, insert: wrap.marker + space },
+            { from: wrap.to, insert: space + wrap.marker },
         );
+        for (const at of wrap.escapes) inserts.push({ from: at, insert: "\\" });
         for (const pair of wrap.merged) {
             remove(pair.open);
             remove(pair.close);
         }
     }
     return [...specs.values(), ...inserts];
+};
+
+/**
+ * The text a pair's removal deletes: its markers, and for code the space inside each marker that
+ * a backtick at the code's edge needs (R3g).
+ */
+const removalSpans = (state: EditorState, pair: Pair): [Span, Span] => {
+    const content = state.sliceDoc(pair.open.to, pair.close.from);
+    const padded =
+        charAt(state, pair.open.from) === "`" &&
+        /^ \S/.test(content) &&
+        /\S $/.test(content) &&
+        (content.charAt(1) === "`" || content.charAt(content.length - 2) === "`");
+    if (!padded) return [pair.open, pair.close];
+    return [
+        { from: pair.open.from, to: pair.open.to + 1 },
+        { from: pair.close.from - 1, to: pair.close.to },
+    ];
 };
 
 /**
@@ -403,7 +431,11 @@ const stepResult = (state: EditorState, step: Step, map: PositionMap, characters
         const cursor = map(add.from, -1) + characters.length;
         return { from: cursor, to: cursor };
     }
-    if (add) return { from: map(add.from, -1), to: map(add.to, 1) };
+    if (add) {
+        // Up to the closing marker: an escape inserted after it stays outside (R3f).
+        const close = add.marker.length + (add.pad ? 1 : 0);
+        return { from: map(add.from, -1), to: map(add.to, -1) + close };
+    }
     return { from: map(part.from), to: map(part.to) };
 };
 
