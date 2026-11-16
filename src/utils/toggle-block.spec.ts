@@ -3126,3 +3126,143 @@ describe("undo steps", () => {
         expect(editor.state.selection.main.to).toBe(11);
     });
 });
+
+describe("selection direction (assert anchor and head)", () => {
+    it.each<
+        [
+            string,
+            string,
+            [number, number][],
+            string,
+            BlockMatch | null,
+            string,
+            [number, number][],
+            boolean,
+        ]
+    >([
+        [
+            "a backward word selection with bold",
+            "one two three",
+            [[7, 4]],
+            "**",
+            null,
+            "one **two** three",
+            [[11, 4]],
+            true,
+        ],
+        [
+            "a backward word selection with code",
+            "one two three",
+            [[7, 4]],
+            "`",
+            null,
+            "one `two` three",
+            [[9, 4]],
+            true,
+        ],
+        [
+            "two backward ranges with italic",
+            "one two three",
+            [
+                [3, 0],
+                [13, 8],
+            ],
+            "*",
+            null,
+            "*one* two *three*",
+            [
+                [5, 0],
+                [17, 10],
+            ],
+            true,
+        ],
+        [
+            "a backward range inside a word that widens to the word",
+            "one two three",
+            [[6, 5]],
+            "**",
+            null,
+            "one **two** three",
+            [[11, 4]],
+            true,
+        ],
+        [
+            "a backward range over two blocks",
+            "one\n\ntwo",
+            [[8, 1]],
+            "*",
+            null,
+            "*one*\n\n*two*",
+            [[12, 0]],
+            true,
+        ],
+        [
+            "a forward word selection with bold",
+            "one two three",
+            [[4, 7]],
+            "**",
+            null,
+            "one **two** three",
+            [[4, 11]],
+            true,
+        ],
+        [
+            "a cursor in a word with bold",
+            "one two three",
+            [[5, 5]],
+            "**",
+            null,
+            "one **two** three",
+            [[4, 11]],
+            true,
+        ],
+        [
+            "removing bold from a backward selection",
+            "one **two** three",
+            [[11, 4]],
+            "**",
+            { from: 4, to: 11, content: "two" },
+            "one two three",
+            [[7, 4]],
+            false,
+        ],
+        [
+            "removing bold from a forward selection",
+            "one **two** three",
+            [[4, 11]],
+            "**",
+            { from: 4, to: 11, content: "two" },
+            "one two three",
+            [[4, 7]],
+            false,
+        ],
+    ])(
+        "must keep the direction of the ranges for %s",
+        (_name, document, ranges, style, before, expected, expectedRanges, active) => {
+            expect.assertions(expectedRanges.length * 2 + 5);
+
+            const editor =
+                ranges.length === 1
+                    ? getEditor(document, { anchor: ranges[0]?.[0] ?? 0, head: ranges[0]?.[1] })
+                    : getMultiEditor(document, ranges);
+            expect(checkBlock(editor, style)).toEqual(before);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expected);
+            expect(editor.state.selection.ranges).toHaveLength(expectedRanges.length);
+            for (const [index, [anchor, head]] of expectedRanges.entries()) {
+                const range = editor.state.selection.ranges[index];
+                expect(range?.anchor).toBe(anchor);
+                expect(range?.head).toBe(head);
+            }
+            if (active) {
+                expect(checkBlock(editor, style)).not.toBeNull();
+            } else {
+                expect(checkBlock(editor, style)).toBeNull();
+            }
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(active ? document : "one **two** three");
+        },
+    );
+});

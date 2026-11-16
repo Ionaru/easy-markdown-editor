@@ -545,7 +545,10 @@ const positionMap = (changes: ChangeSet): PositionMap => {
     };
 };
 
-/** The range a toggled selection range becomes: from its first part's result to its last's. */
+/**
+ * The range a toggled selection range becomes: from its first part's result to its last's, in
+ * the range's direction (R4c).
+ */
 const plannedRange = (
     range: SelectionRange,
     steps: Step[],
@@ -562,7 +565,9 @@ const plannedRange = (
     const first = spans[0];
     const last = spans.at(-1);
     if (!first || !last) return EditorSelection.range(map(range.anchor, -1), map(range.head, -1));
-    return EditorSelection.range(first.from, last.to);
+    return range.anchor > range.head
+        ? EditorSelection.range(last.to, first.from)
+        : EditorSelection.range(first.from, last.to);
 };
 
 /** Where a part of a range that gains a pair or keeps one ends up. */
