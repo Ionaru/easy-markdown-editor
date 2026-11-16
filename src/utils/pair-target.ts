@@ -1,0 +1,379 @@
+/**
+ * Where a new style pair goes: the text it wraps (the selection widened to words, the word or
+ * token at a cursor, never cutting a span, link or literal node) and how it goes around that text
+ * so that the parser reads it as one span.
+ */
+
+import { language } from "@codemirror/language";
+import { EditorState } from "@codemirror/state";
+
+import { lineContentStart, type Part, trimPart } from "./markdown-blocks.js";
+import {
+    charAfter,
+    charAt,
+    charBefore,
+    isMarkdownMarker,
+    isMarkerCharacter,
+    isMirrored,
+    isSpace,
+    isWordCharacter,
+    nestableContent,
+    type Pair,
+    type Span,
+    STYLE_NODES,
+    stylePair,
+    type SyntaxNode,
+    type Tree,
+} from "./markdown-inline.js";
+
+/** Where a new pair goes: around `from`..`to`, dropping the same-style pairs in `merged`. */
+export interface Wrap extends Span {
+    merged: Pair[];
+}
+
+/** Letters and digits, joined by runs of `_ ' - . ’` that have a letter or digit on both sides. */
+const WORD = /[\p{L}\p{N}]+(?:[_'’.-]+[\p{L}\p{N}]+)*/gu;
+
+/** The words of a block on the line that holds a position. */
+const wordsAround = (state: EditorState, block: Span, position: number): Span[] => {
+    const line = state.doc.lineAt(position);
+    const from = Math.max(line.from, block.from);
+    const text = state.sliceDoc(from, Math.min(line.to, block.to));
+    return [...text.matchAll(WORD)].map((match) => ({
+        from: from + match.index,
+        to: from + match.index + match[0].length,
+    }));
+};
+
+/**
+ * Picks the text a new pair wraps: the selection widened to whole words, else the word at the
+ * cursor, else the token at the cursor. An empty span means the pair goes in at that point.
+ */
+export const findTarget = (state: EditorState, tree: Tree, part: Part): Span => {
+    const { block } = part;
+    if (!block) return { from: part.from, to: part.from };
+    const trimmed = trimPart(state, part);
+    if (trimmed) {
+        const { from, to } = trimmed;
+        const first = wordsAround(state, block, from).find(
+            (word) => word.from < from && from < word.to,
+        );
+        const last = wordsAround(state, block, to).find((word) => word.from < to && to < word.to);
+        return widenToAtom(state, tree, block, { from: first?.from ?? from, to: last?.to ?? to });
+    }
+
+    const cursor = part.from;
+    if (isAtEmptyPoint(state, cursor)) return { from: cursor, to: cursor };
+    if (isWordCharacter(charBefore(state, cursor)) || isWordCharacter(charAfter(state, cursor))) {
+        const word = wordsAround(state, block, cursor).find(
+            (w) => w.from <= cursor && cursor <= w.to,
+        );
+        if (word) return widenToAtom(state, tree, block, word);
+    }
+    return widenToToken(state, tree, block, { from: cursor, to: cursor });
+};
+
+/** Spans a new pair must not cut through, or the markup around it breaks. */
+const UNSPLITTABLE_NODES = new Set([
+    ...STYLE_NODES,
+    "Link",
+    "Image",
+    "Autolink",
+    "HTMLTag",
+    "Entity",
+]);
+
+/** Parts of a link that hold no styled text: wrapping there widens to the whole link. */
+const LINK_PARTS = new Set(["URL", "LinkTitle", "LinkLabel"]);
+
+/** The link or image a destination, title or label belongs to. */
+const linkOfPart = (node: SyntaxNode): SyntaxNode | null => {
+    const link = node.parent;
+    return LINK_PARTS.has(node.name) && link && /^(Link|Image)$/.test(link.name) ? link : null;
+};
+
+/**
+ * The element an HTML tag opens or closes, when its other tag is on the same line in the block;
+ * else the tag.
+ */
+const htmlElement = (state: EditorState, tree: Tree, block: Span, tag: SyntaxNode): Span => {
+    const line = state.doc.lineAt(tag.from);
+    const open: { from: number; name: string }[] = [];
+    let element: Span = { from: tag.from, to: tag.to };
+    tree.iterate({
+        from: Math.max(line.from, block.from),
+        to: Math.min(line.to, block.to),
+        enter: (ref) => {
+            if (ref.name !== "HTMLTag") return;
+            const text = state.sliceDoc(ref.from, ref.to);
+            const match = /^<(\/?)([a-z][\w-]*)/i.exec(text);
+            if (!match || text.endsWith("/>")) return;
+            const name = (match[2] ?? "").toLowerCase();
+            if (!match[1]) {
+                open.push({ from: ref.from, name });
+                return;
+            }
+            const index = open.findLastIndex((candidate) => candidate.name === name);
+            if (index === -1) return;
+            const start = open[index]?.from ?? ref.from;
+            open.length = index;
+            if (start === tag.from || ref.from === tag.from) element = { from: start, to: ref.to };
+        },
+    });
+    return element;
+};
+
+/**
+ * Widens a target until it cuts through no styled span, link, code span, autolink, HTML tag (or
+ * element, when its other tag is on the same line), entity or image. Taking a span's marker without the whole span counts as cutting it, and so does
+ * splitting a run of one marker character, which CommonMark reads as a whole.
+ */
+const widenToAtom = (state: EditorState, tree: Tree, block: Span, target: Span): Span => {
+    let { from, to } = target;
+    let changed = true;
+    while (changed) {
+        changed = false;
+        tree.iterate({
+            from,
+            to,
+            enter: (ref) => {
+                const node = linkOfPart(ref.node) ?? ref.node;
+                if (!UNSPLITTABLE_NODES.has(node.name)) return;
+                if (node.to <= from || to <= node.from) return;
+                const span = node.name === "HTMLTag" ? htmlElement(state, tree, block, node) : node;
+                if (from <= span.from && span.to <= to) return;
+                const content = nestableContent(node);
+                if (content && content.from <= from && to <= content.to) return;
+                from = Math.min(from, span.from);
+                to = Math.max(to, span.to);
+                changed = true;
+            },
+        });
+        while (
+            from > block.from &&
+            isMarkerCharacter(charAt(state, from)) &&
+            charAt(state, from - 1) === charAt(state, from)
+        ) {
+            from--;
+            changed = true;
+        }
+        while (
+            to < block.to &&
+            isMarkerCharacter(charAt(state, to)) &&
+            charAt(state, to - 1) === charAt(state, to)
+        ) {
+            to++;
+            changed = true;
+        }
+    }
+    return { from, to };
+};
+
+/**
+ * Detects a collapsed cursor where a new pair goes in empty: between whitespace, or in the middle of
+ * a mirrored run of punctuation (`**|**`, `"|"`, `(|)`) that no letter or digit touches.
+ */
+const isAtEmptyPoint = (state: EditorState, cursor: number): boolean => {
+    let depth = 0;
+    while (cursor - depth - 1 >= 0 && cursor + depth < state.doc.length) {
+        const before = charAt(state, cursor - depth - 1);
+        const after = charAt(state, cursor + depth);
+        if (isSpace(before) || isSpace(after) || !isMirrored(before, after)) break;
+        depth++;
+    }
+    const before = charBefore(state, cursor - depth);
+    const after = charAfter(state, cursor + depth);
+    if (depth === 0) return isSpace(before) && isSpace(after);
+    return !isWordCharacter(before) && !isWordCharacter(after);
+};
+
+/**
+ * Picks how a new pair goes around the target so that it parses as one span. When the plain wrap
+ * doesn't parse, the target first takes in the span whose markers its new markers would touch,
+ * since CommonMark reads touching markers of one character as one run (italic on the code in
+ * `` **a**`b` `` gives `` ***a**`b`* ``), then grows to the whitespace-delimited token (`*(*a)`
+ * can't parse, `*(a)*` can). At each step, pairs of the same style inside the target make way for
+ * the new one when nesting can't parse, since it already gives their text the style
+ * (`~~(~~*a*~~)~~` becomes `~~(*a*)~~`). Markers the parser doesn't know go around the target.
+ */
+export const wrapTarget = (
+    state: EditorState,
+    tree: Tree,
+    block: Span,
+    target: Span,
+    characters: string,
+): Wrap => {
+    if (!isMarkdownMarker(characters)) return { ...target, merged: [] };
+    const options = [
+        () => target,
+        () => widenOverNeighbours(state, tree, block, target, characters),
+        () => widenToToken(state, tree, block, target),
+    ];
+    for (const next of options) {
+        const option = next();
+        const plain = { ...option, merged: [] };
+        if (wrapsRender(state, block, [plain], characters)[0]) return plain;
+        const merged = innerPairs(state, tree, option, characters);
+        const wrap = { ...option, merged };
+        if (merged.length > 0 && wrapsRender(state, block, [wrap], characters)[0]) return wrap;
+    }
+    return { ...target, merged: [] };
+};
+
+/** The pairs styled with these markers that lie whole inside the target. */
+const innerPairs = (state: EditorState, tree: Tree, target: Span, characters: string): Pair[] => {
+    const pairs: Pair[] = [];
+    tree.iterate({
+        from: target.from,
+        to: target.to,
+        enter: (ref) => {
+            if (ref.from < target.from || target.to < ref.to) return;
+            const pair = stylePair(state, ref.node, characters);
+            if (pair) pairs.push(pair);
+        },
+    });
+    return pairs;
+};
+
+/** The innermost span a new pair must not cut that holds a position. */
+const unsplittableAt = (tree: Tree, position: number): SyntaxNode | null => {
+    for (let node: SyntaxNode | null = tree.resolveInner(position, 1); node; node = node.parent) {
+        if (UNSPLITTABLE_NODES.has(node.name)) return node;
+    }
+    return null;
+};
+
+/** Widens the target over the spans whose markers its new markers would touch. */
+const widenOverNeighbours = (
+    state: EditorState,
+    tree: Tree,
+    block: Span,
+    target: Span,
+    characters: string,
+): Span => {
+    const char = characters.charAt(0);
+    let { from, to } = target;
+    const touchesBefore = from > block.from && charAt(state, from - 1) === char;
+    const touchesAfter = to < block.to && charAt(state, to) === char;
+    const before = touchesBefore ? unsplittableAt(tree, from - 1) : null;
+    const after = touchesAfter ? unsplittableAt(tree, to) : null;
+    for (const node of [before, after]) {
+        if (!node) continue;
+        from = Math.max(block.from, Math.min(from, node.from));
+        to = Math.min(block.to, Math.max(to, node.to));
+    }
+    return widenToAtom(state, tree, block, { from, to });
+};
+
+/**
+ * Widens the target to the whitespace-delimited text around it in its block. A pair that starts
+ * or ends on punctuation next to a letter (`*(*a)`) can't parse, but one around the whole token
+ * can.
+ */
+const widenToToken = (state: EditorState, tree: Tree, block: Span, target: Span): Span => {
+    let { from, to } = target;
+    const start = Math.max(block.from, lineContentStart(block, state.doc.lineAt(from)));
+    const end = Math.min(block.to, state.doc.lineAt(to).to);
+    while (from > start && !isSpace(charAt(state, from - 1))) from--;
+    while (to < end && !isSpace(charAt(state, to))) to++;
+    return widenToAtom(state, tree, block, { from, to });
+};
+
+/**
+ * Parses a block's content once with every new pair in `wraps` (and any empty pair) in place, to
+ * see which pairs hold: each must read as a span of the style that takes part of each of its
+ * markers (`*` + `**~b~**` reads as `*(**~b~**)*`). The content leaves out the prefixes of
+ * continuation lines (quote markers, list indentation), which would otherwise read as code or
+ * quotes on their own.
+ */
+export const wrapsRender = (
+    state: EditorState,
+    block: Span,
+    wraps: Wrap[],
+    characters: string,
+): boolean[] => {
+    const parser = state.facet(language)?.parser;
+    if (!parser) return wraps.map(() => true);
+    const edits: {
+        at: number;
+        to: number;
+        insert: string;
+        order: number;
+        wrap: number;
+        side: number;
+    }[] = [];
+    wraps.forEach((wrap, index) => {
+        if (wrap.from === wrap.to) {
+            edits.push({
+                at: wrap.from,
+                to: wrap.from,
+                insert: characters + characters,
+                order: 1,
+                wrap: -1,
+                side: 0,
+            });
+            return;
+        }
+        edits.push({
+            at: wrap.from,
+            to: wrap.from,
+            insert: characters,
+            order: 1,
+            wrap: index,
+            side: -1,
+        });
+        edits.push({
+            at: wrap.to,
+            to: wrap.to,
+            insert: characters,
+            order: 0,
+            wrap: index,
+            side: 1,
+        });
+        for (const { open, close } of wrap.merged) {
+            for (const mark of [open, close])
+                edits.push({ at: mark.from, to: mark.to, insert: "", order: 3, wrap: -1, side: 0 });
+        }
+    });
+    edits.sort((a, b) => a.at - b.at || a.order - b.order);
+    const opens = wraps.map(() => -1);
+    const closes = wraps.map(() => -1);
+    let text = "";
+    let next = 0;
+    for (let line = state.doc.lineAt(block.from); ; line = state.doc.line(line.number + 1)) {
+        let position = lineContentStart(block, line);
+        const end = Math.min(line.to, block.to);
+        if (line.from > block.from) text += "\n";
+        for (let edit = edits[next]; edit && edit.at <= end; edit = edits[++next]) {
+            text += state.sliceDoc(position, edit.at);
+            position = Math.max(position, edit.to);
+            if (edit.side < 0) opens[edit.wrap] = text.length;
+            text += edit.insert;
+            if (edit.side > 0) closes[edit.wrap] = text.length;
+        }
+        text += state.sliceDoc(position, end);
+        if (line.to >= block.to) break;
+    }
+    const found = wraps.map(() => false);
+    const byOpen = new Map(opens.map((at, index) => [at, index]));
+    parser.parse(text).iterate({
+        enter: (ref) => {
+            if (!STYLE_NODES.has(ref.name)) return;
+            for (let at = ref.from; at > ref.from - 3 && at >= 0; at--) {
+                const index = byOpen.get(at);
+                if (index === undefined) continue;
+                const close = closes[index] ?? -1;
+                if (ref.from >= at + characters.length) continue;
+                if (ref.to > close || ref.to <= close - characters.length) continue;
+                const open = ref.node.firstChild;
+                const last = ref.node.lastChild;
+                found[index] ||=
+                    open !== null &&
+                    last !== null &&
+                    text.slice(open.from, open.to) === characters &&
+                    text.slice(last.from, last.to) === characters;
+            }
+        },
+    });
+    return found;
+};

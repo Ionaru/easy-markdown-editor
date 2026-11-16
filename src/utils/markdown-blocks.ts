@@ -1,0 +1,310 @@
+/**
+ * The blocks a selection touches, for the toolbar's style toggles: inline styles live inside one
+ * block's inline content (a paragraph, heading, task, table cell), so a selection splits into one
+ * part per block, a cursor in block syntax acts at the start of the block's content, and code and
+ * HTML blocks hold no styles.
+ */
+
+import { EditorState, type Line } from "@codemirror/state";
+
+import {
+    charAt,
+    isMarkerCharacter,
+    isSpace,
+    type Span,
+    type SyntaxNode,
+    type Tree,
+} from "./markdown-inline.js";
+
+/**
+ * One block's share of a selection range: a span of its inline content, or a cursor. `block` is
+ * the block's inline content, or null where there is none yet (a blank line, an empty list item).
+ */
+export interface Part extends Span {
+    block: Span | null;
+}
+
+/** Blocks whose content is inline text that styles apply to. */
+const INLINE_BLOCKS = new Set([
+    "Paragraph",
+    "Task",
+    "ATXHeading1",
+    "ATXHeading2",
+    "ATXHeading3",
+    "ATXHeading4",
+    "ATXHeading5",
+    "ATXHeading6",
+    "SetextHeading1",
+    "SetextHeading2",
+    "TableCell",
+]);
+
+/** Blocks that hold no inline styles: toggling leaves them alone. */
+const PLAIN_BLOCKS = new Set([
+    "FencedCode",
+    "CodeBlock",
+    "HTMLBlock",
+    "CommentBlock",
+    "ProcessingInstructionBlock",
+    "LinkReference",
+    "HorizontalRule",
+]);
+
+const isLeafBlock = (node: SyntaxNode): boolean =>
+    INLINE_BLOCKS.has(node.name) ||
+    PLAIN_BLOCKS.has(node.name) ||
+    // A table's delimiter row.
+    (node.name === "TableDelimiter" && node.parent?.name === "Table");
+
+/** Calls visit on each leaf block the span crosses, in order, until it returns false. */
+const eachBlock = (
+    tree: Tree,
+    from: number,
+    to: number,
+    visit: (node: SyntaxNode) => boolean,
+): void => {
+    const walk = (node: SyntaxNode): boolean => {
+        if (isLeafBlock(node)) return visit(node);
+        for (
+            let child = node.childAfter(from);
+            child && child.from < to;
+            child = child.nextSibling
+        ) {
+            if (!walk(child)) return false;
+        }
+        return true;
+    };
+    walk(tree.topNode);
+};
+
+/** The inline content of a leaf block, without its markers and edge whitespace; null for none. */
+const inlineContent = (state: EditorState, node: SyntaxNode): Span | null => {
+    if (!INLINE_BLOCKS.has(node.name)) return null;
+    let { from, to } = node;
+    if (node.name === "Task") {
+        from = node.getChild("TaskMarker")?.to ?? from;
+    } else if (node.name.startsWith("ATXHeading")) {
+        const marks = node.getChildren("HeaderMark");
+        from = marks[0]?.to ?? from;
+        const closing = marks.length > 1 ? marks.at(-1) : undefined;
+        if (closing) to = closing.from;
+    } else if (node.name.startsWith("SetextHeading")) {
+        const underline = node.getChild("HeaderMark");
+        if (underline) to = state.doc.lineAt(underline.from).from - 1;
+    }
+    // Only spaces and tabs: a no-break space at the start keeps a line from reading as a block.
+    while (from < to && /[ \t]/.test(charAt(state, from))) from++;
+    while (to > from && /[ \t]/.test(charAt(state, to - 1))) to--;
+    return { from, to };
+};
+
+/**
+ * Where a block's content starts on one of its lines: on a continuation line, after the quote
+ * markers and indentation that belong to the blocks around it.
+ */
+export const lineContentStart = (block: Span, line: Line): number => {
+    if (line.from <= block.from) return block.from;
+    return line.from + (/^(?:[ \t]*>)*[ \t]*/.exec(line.text)?.[0].length ?? 0);
+};
+
+const inPrefix = (state: EditorState, block: Span, position: number): boolean =>
+    position < lineContentStart(block, state.doc.lineAt(position));
+
+/**
+ * Calls visit for each block's part of the range, in order, until it returns false. A part leaves
+ * out the whitespace and continuation-line prefixes at its edges, for reading as for targets.
+ */
+export const eachPart = (
+    state: EditorState,
+    tree: Tree,
+    range: Span,
+    characters: string,
+    visit: (part: Part) => boolean,
+): void => {
+    let found = false as boolean;
+    let plain = false as boolean;
+    if (range.from < range.to) {
+        eachBlock(tree, range.from, range.to, (node) => {
+            const block = inlineContent(state, node);
+            if (!block) {
+                const from = Math.max(range.from, node.from);
+                plain ||= state.sliceDoc(from, Math.min(range.to, node.to)).trim() !== "";
+                return true;
+            }
+            const part = trimPart(state, {
+                from: Math.max(range.from, block.from),
+                to: Math.min(range.to, block.to),
+                block,
+            });
+            if (!part) return true;
+            found = true;
+            return visit(part);
+        });
+    }
+    // A selection of only whitespace or block syntax acts like a cursor at its start (rule 13), or
+    // at its first block syntax when that is on a later line; one that only holds code is left
+    // alone.
+    if (found || plain) return;
+    const text = state.sliceDoc(range.from, range.to);
+    const first = range.from + (text.length - text.trimStart().length);
+    const start =
+        first < range.to && state.doc.lineAt(first).number > state.doc.lineAt(range.from).number
+            ? first
+            : range.from;
+    const part = cursorPart(state, tree, start, characters);
+    if (part) visit(part);
+};
+
+/** A part without whitespace or continuation-line prefixes at its edges; null when nothing is left. */
+export const trimPart = (state: EditorState, part: Part): Part | null => {
+    const { block } = part;
+    if (!block) return null;
+    let { from, to } = part;
+    while (from < to && (isSpace(charAt(state, from)) || inPrefix(state, block, from))) from++;
+    while (to > from && (isSpace(charAt(state, to - 1)) || inPrefix(state, block, to - 1))) to--;
+    return from < to ? { from, to, block } : null;
+};
+
+/**
+ * Places a collapsed cursor in a block. A cursor in block syntax (a list or quote marker, a
+ * heading's `#`, indentation) acts as if at the start of that block's content. A line that holds
+ * only the toolbar's empty pair is that pair, whatever block it forms for now. Null inside a block
+ * that holds no styles.
+ */
+const cursorPart = (
+    state: EditorState,
+    tree: Tree,
+    position: number,
+    characters: string,
+): Part | null => {
+    const line = state.doc.lineAt(position);
+    const at = (where: number, block: Span | null): Part => ({ from: where, to: where, block });
+    const segments: (Part & { content: Span })[] = [];
+    let plain = null as SyntaxNode | null;
+    let row = null as SyntaxNode | null;
+    let underline = null as Span | null;
+    tree.iterate({
+        from: line.from,
+        to: line.to,
+        enter: (ref) => {
+            if (ref.name === "TableHeader" || ref.name === "TableRow") row ??= ref.node;
+        },
+    });
+    eachBlock(tree, line.from, line.to, (node) => {
+        const block = inlineContent(state, node);
+        if (!block) {
+            plain = node;
+            return false;
+        }
+        const from = Math.max(block.from, lineContentStart(block, line));
+        const to = Math.min(block.to, line.to);
+        if (from <= to) segments.push({ from, to, block, content: block });
+        else if (block.to < line.from) underline ??= block;
+        return true;
+    });
+    const inside = segments.find((segment) => segment.from <= position && position <= segment.to);
+    if (isPairLine(state, line, position, characters) && !isInsideFence(plain, line)) {
+        // In the block it sits in, if any, so other ranges in that block group with it (R2o).
+        return at(position, plain ? null : (inside?.block ?? null));
+    }
+    if (plain) return null;
+    if (row) return cellPart(state, row, position);
+    if (inside) return at(position, inside.block);
+    const first = segments[0];
+    const before = segments.findLast((segment) => segment.to < position);
+    if (!first) {
+        // A setext heading's underline, else a blank line or an empty list item or quote, where a
+        // new pair goes in empty.
+        if (underline) return at(underline.from, underline);
+        return at(line.text.trim() === "" ? position : line.to, null);
+    }
+    if (position < first.from || !before) return at(first.from, first.block);
+    // Trailing whitespace belongs to the content; a heading's closing `#`s are block syntax.
+    if (state.sliceDoc(before.to, line.to).trim() === "") return at(position, before.block);
+    return at(before.content.from, before.block);
+};
+
+/**
+ * Places a cursor in a table row. Each cell runs from pipe to pipe: a cursor in a cell's content
+ * or padding stays where it is, and an empty cell gets its pair at the cursor (R3j). A cursor
+ * right after an inner pipe acts as the end of the cell before it, right after the row's first
+ * pipe as the start of the first cell, and right before a pipe as the end of that cell (R2a).
+ */
+const cellPart = (state: EditorState, row: SyntaxNode, position: number): Part => {
+    const pipes = row.getChildren("TableDelimiter");
+    const cells = row.getChildren("TableCell");
+    const line = state.doc.lineAt(row.from);
+    const edges = [line.from + (/^[ \t]*/.exec(line.text)?.[0].length ?? 0)];
+    for (const pipe of pipes) edges.push(pipe.from, pipe.to);
+    edges.push(line.to);
+    // The text before the first pipe is a cell unless the row starts with a pipe; the text after
+    // the last one unless the row starts with a pipe and that text is blank.
+    const leading = pipes[0]?.from === edges[0];
+    const spans: Span[] = [];
+    for (let index = 0; index + 1 < edges.length; index += 2) {
+        const from = edges[index] ?? line.from;
+        const to = edges[index + 1] ?? line.to;
+        if (index === 0 && leading) continue;
+        if (index === edges.length - 2 && leading && state.sliceDoc(from, to).trim() === "")
+            continue;
+        spans.push({ from, to });
+    }
+    const cellOf = (span: Span) =>
+        cells.find((cell) => span.from <= cell.from && cell.to <= span.to);
+    const place = (span: Span, where: number): Part => {
+        const cell = cellOf(span);
+        if (!cell) return { from: where, to: where, block: { from: where, to: where } };
+        const content = { from: cell.from, to: cell.to };
+        return { from: where, to: where, block: content };
+    };
+    const index = spans.findIndex((span) => span.from <= position && position <= span.to);
+    const span = spans[index];
+    if (!span) {
+        const last = spans.at(-1) ?? { from: position, to: position };
+        const cell = cellOf(last);
+        const first = spans[0] ?? last;
+        return position < first.from
+            ? place(first, cellOf(first)?.from ?? first.from)
+            : place(last, cell ? cell.to : last.to);
+    }
+    const cell = cellOf(span);
+    if (!cell) return place(span, position);
+    // A cursor touching the cell's text is in that cell, whatever pipe lies on its other side.
+    if (cell.from <= position && position <= cell.to) return place(span, position);
+    const afterPipe = pipes.some((pipe) => pipe.to === position);
+    const previous = spans[index - 1];
+    if (afterPipe && position === span.from && previous) {
+        const before = cellOf(previous);
+        return place(previous, before ? before.to : previous.to);
+    }
+    if (afterPipe && position === span.from) return place(span, cell.from);
+    if (pipes.some((pipe) => pipe.from === position)) return place(span, cell.to);
+    return place(span, position);
+};
+
+/**
+ * A line that holds only the toolbar's empty pair with the cursor in its middle (R3h): a run of
+ * marker characters that mirrors itself around the cursor, after nothing but block markers
+ * (`-**|**`, `>~~|~~`, `==|==` under a paragraph).
+ */
+const isPairLine = (state: EditorState, line: Line, cursor: number, characters: string) => {
+    const text = line.text;
+    const at = cursor - line.from;
+    const own = (char: string | undefined) =>
+        char !== undefined && (isMarkerCharacter(char) || characters.includes(char));
+    let size = 0;
+    while (own(text[at - size - 1]) && text[at - size - 1] === text[at + size]) size++;
+    if (size === 0 || own(text[at - size - 1])) return false;
+    const before = text.slice(0, at - size);
+    return (
+        /^(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)]))*[ \t]*$/.test(before) &&
+        text.slice(at + size).trim() === ""
+    );
+};
+
+/**
+ * A line inside a fenced code block, its closing fence included: rule 10. A line that opens one
+ * holds the toolbar's empty pair, even when a fence further down closes it (R3o).
+ */
+const isInsideFence = (node: SyntaxNode | null, line: Line): boolean =>
+    node?.name === "FencedCode" && node.from < line.from;

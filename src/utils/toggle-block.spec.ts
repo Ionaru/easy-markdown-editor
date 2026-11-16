@@ -635,7 +635,7 @@ describe("nesting inside an empty pair of another style", () => {
             10,
             21,
         ],
-        ["selection not collapsed", "****", 1, 3, "~~", "~~****~~", 0, 8],
+        ["selection not collapsed (thematic break, unchanged)", "****", 1, 3, "~~", "****", 1, 3],
         ["nothing after the cursor", "\u{1F600}", 2, undefined, "**", "**\u{1F600}**", 0, 6],
         ["letters at the cursor", "Word", 2, undefined, "*", "*Word*", 0, 6],
     ])(
@@ -1321,7 +1321,17 @@ describe("what a new pair wraps", () => {
             13,
         ],
         ["cursor after a bracket", "(a)", 1, undefined, "==", null, "(==a==)", 1, 6],
-        ["selection inside a marker run", "****", 1, 3, "~~", null, "~~****~~", 0, 8],
+        [
+            "selection inside a marker run (thematic break, unchanged)",
+            "****",
+            1,
+            3,
+            "~~",
+            null,
+            "****",
+            1,
+            3,
+        ],
         [
             "opening tag whose closing tag is on another line",
             "a <b> c\n</b> d",
@@ -1407,6 +1417,151 @@ describe("a new pair must parse", () => {
 
             const editor = getEditor(document, { anchor, head });
             expect(checkBlock(editor, style)).toEqual(expectedCheck);
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.main.from).toBe(from);
+            expect(editor.state.selection.main.to).toBe(to);
+        },
+    );
+});
+
+describe("styling per block", () => {
+    it.each<
+        [
+            string,
+            string,
+            number,
+            number | undefined,
+            string,
+            [number, number] | null,
+            string,
+            number,
+            number,
+        ]
+    >([
+        [
+            "cursor at the end of a thematic break",
+            "a\n\n---",
+            6,
+            undefined,
+            "**",
+            null,
+            "a\n\n---",
+            6,
+            6,
+        ],
+        ["cursor after a bare list marker", "- a\n-", 5, undefined, "**", null, "- a\n-****", 7, 7],
+        [
+            "selection of padding in an empty table cell",
+            "| a | b |\n| - | - |\n|  | x |",
+            21,
+            23,
+            "**",
+            null,
+            "| a | b |\n| - | - |\n|****  | x |",
+            23,
+            23,
+        ],
+        [
+            "cursor after a star thematic break",
+            "a\n\n***\n\nb",
+            6,
+            undefined,
+            "**",
+            null,
+            "a\n\n***\n\nb",
+            6,
+            6,
+        ],
+        ["code style after a bare list marker", "-", 1, undefined, "`", null, "-``", 2, 2],
+        [
+            "code style on an inner pipe",
+            "| a |  | b |\n|---|---|---|",
+            7,
+            undefined,
+            "`",
+            null,
+            "| a |  ``| b |\n|---|---|---|",
+            8,
+            8,
+        ],
+        [
+            "cursor at the end of a quoted thematic break",
+            "> ---",
+            5,
+            undefined,
+            "**",
+            null,
+            "> ---",
+            5,
+            5,
+        ],
+        [
+            "selection over bold paragraphs around a thematic break",
+            "**a**\n\n* * *\n\n**b**",
+            0,
+            19,
+            "**",
+            [0, 5],
+            "a\n\n* * *\n\nb",
+            0,
+            11,
+        ],
+        [
+            "cursor after a bare quote marker",
+            "> a\n>\n> b",
+            5,
+            undefined,
+            "*",
+            null,
+            "> a\n>**\n> b",
+            6,
+            6,
+        ],
+        ["cursor touching a word before a space", "a b", 1, undefined, "*", null, "*a* b", 0, 3],
+        ["cursor after a trailing space", "hello ", 6, undefined, "*", null, "hello **", 7, 7],
+        [
+            "cursor touching a cell's text",
+            "| a | b |\n| - | - |\n| cell | x |",
+            22,
+            undefined,
+            "**",
+            null,
+            "| a | b |\n| - | - |\n| **cell** | x |",
+            22,
+            30,
+        ],
+        ["selected word", "one two", 0, 3, "`", null, "`one` two", 0, 5],
+        [
+            "empty line above a fenced block",
+            "\n\n~~~~\ncode\n~~~~",
+            0,
+            undefined,
+            "~~",
+            null,
+            "~~~~\n\n~~~~\ncode\n~~~~",
+            2,
+            2,
+        ],
+        [
+            "empty pair above a fenced block",
+            "~~~~\n\n~~~~\ncode\n~~~~",
+            2,
+            undefined,
+            "~~",
+            [0, 4],
+            "\n\n~~~~\ncode\n~~~~",
+            0,
+            0,
+        ],
+    ])(
+        "must style each block on its own (%s)",
+        (_name, document, anchor, head, style, expectedCheck, expectedDoc, from, to) => {
+            expect.assertions(4);
+
+            const editor = getEditor(document, { anchor, head });
+            const result = checkBlock(editor, style);
+            expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedDoc);
             expect(editor.state.selection.main.from).toBe(from);
