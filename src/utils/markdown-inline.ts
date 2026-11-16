@@ -135,12 +135,16 @@ export const LITERAL_NODES = new Set([
     "LinkTitle",
 ]);
 
+/** ASCII punctuation, which a backslash escapes; before anything else it is a backslash. */
+export const isEscapable = (char: string): boolean => /^[!-/:-@[-`{-~]$/.test(char);
+
 /**
  * Pairs of marker text in `text` the way GFM pairs `~~` (R3k), as offsets of each pair's two
  * markers: marker text that overlaps a span of `literal` (code spans and other literal nodes)
- * doesn't count, nor does a run of the marker's character longer than the marker; an occurrence
- * opens when it is left-flanking and closes when it is right-flanking, and a closer takes the
- * nearest open opener.
+ * doesn't count, nor does a run of the marker's character longer than the marker; a character
+ * escaped with a backslash is text and ends a run (R3f: `==\===` pairs); an occurrence opens when
+ * it is left-flanking and closes when it is right-flanking, and a closer takes the nearest open
+ * opener.
  */
 export const markerTextPairs = (
     text: string,
@@ -150,13 +154,23 @@ export const markerTextPairs = (
     const length = characters.length;
     const repeated = characters.split("").every((char) => char === characters.charAt(0));
     const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
+    const escaped = (at: number) => {
+        if (!isEscapable(text.charAt(at))) return false;
+        let run = 0;
+        while (text.charAt(at - run - 1) === "\\") run++;
+        return run % 2 === 1;
+    };
     const pairs: [number, number][] = [];
     const open: number[] = [];
     for (let at = text.indexOf(characters); at !== -1;) {
         let end = at + length;
+        if (escaped(at)) {
+            at = text.indexOf(characters, at + 1);
+            continue;
+        }
         if (repeated) {
             let start = at;
-            while (text.charAt(start - 1) === characters.charAt(0)) start--;
+            while (text.charAt(start - 1) === characters.charAt(0) && !escaped(start - 1)) start--;
             while (text.charAt(end) === characters.charAt(0)) end++;
             if (end - start !== length) {
                 at = text.indexOf(characters, end);

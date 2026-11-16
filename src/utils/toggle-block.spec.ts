@@ -3987,16 +3987,16 @@ describe("joined targets of several ranges", () => {
         expect(editor.state.selection.ranges).toHaveLength(2);
     });
 
-    it("must keep the literal run of a configured marker without a whole-line wrap", () => {
+    it("must escape the loose run of a configured marker instead of a whole-line wrap", () => {
         expect.assertions(3);
 
         const editor = getEditor("x == a == y", { anchor: 9 });
         expect(checkBlock(editor, "==")).toBeNull();
 
         toggleBlock(editor, "==");
-        expect(editor.state.doc.toString()).toBe("x == a ====== y");
+        expect(editor.state.doc.toString()).toBe("x == a ==\\=\\=== y");
         const { from, to } = editor.state.selection.main;
-        expect([from, to]).toEqual([7, 13]);
+        expect([from, to]).toEqual([7, 15]);
     });
 });
 
@@ -4229,6 +4229,188 @@ describe("configured and custom markers", () => {
         ],
     ])(
         "must not change %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            expectedCheck,
+            expectedDocument,
+            expectedRange,
+            expectedActive,
+            expectedAgain,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            const { from, to } = editor.state.selection.main;
+            expect([from, to]).toEqual(expectedRange);
+            if (expectedActive) {
+                expect(checkBlock(editor, style)).not.toBeNull();
+            } else {
+                expect(checkBlock(editor, style)).toBeNull();
+            }
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
+        },
+    );
+});
+
+describe("configured marker escapes", () => {
+    it.each<
+        [
+            string,
+            string,
+            [number, number],
+            string,
+            [number, number] | null,
+            string,
+            [number, number],
+            boolean,
+            string,
+        ]
+    >([
+        [
+            "a loose = next to the pair",
+            "a = b",
+            [2, 3],
+            "==",
+            null,
+            "a ==\\=== b",
+            [2, 8],
+            true,
+            "a \\= b",
+        ],
+        [
+            "a loose == next to the pair",
+            "use == to compare",
+            [4, 6],
+            "==",
+            null,
+            "use ==\\=\\=== to compare",
+            [4, 12],
+            true,
+            "use \\=\\= to compare",
+        ],
+        [
+            "a cursor between two loose ==",
+            "x == a == y",
+            [9, 9],
+            "==",
+            null,
+            "x == a ==\\=\\=== y",
+            [7, 15],
+            true,
+            "x == a \\=\\= y",
+        ],
+        [
+            "a loose = after a finished pair",
+            "see ==a== and b=",
+            [14, 16],
+            "==",
+            null,
+            "see ==a== and ==b\\===",
+            [14, 21],
+            true,
+            "see ==a== and b\\=",
+        ],
+        ["a lone = with a cursor", "=", [0, 0], "==", null, "==\\===", [0, 6], true, "\\="],
+        [
+            "a configured ~ before a path",
+            "~/path",
+            [0, 6],
+            "~",
+            null,
+            "~\\~/path~",
+            [0, 9],
+            true,
+            "\\~/path",
+        ],
+        [
+            "loose == between emoji, read as a whole token",
+            "\u{1F600}==\u{1F600}",
+            [2, 4],
+            "==",
+            null,
+            "==\u{1F600}\\=\\=\u{1F600}==",
+            [0, 12],
+            true,
+            "\u{1F600}\\=\\=\u{1F600}",
+        ],
+        [
+            "an escaped = is text, not half of a marker",
+            "a ==b\\== c",
+            [4, 4],
+            "==",
+            null,
+            "a \\=\\===b==\\== c",
+            [6, 11],
+            true,
+            "a \\=\\=b\\== c",
+        ],
+        [
+            "a pair that starts after an escaped =",
+            "\\===b== c",
+            [5, 5],
+            "==",
+            [2, 7],
+            "\\=b c",
+            [3, 3],
+            false,
+            "\\===b== c",
+        ],
+        [
+            "a whole selection wrapped as before",
+            "a == b",
+            [0, 6],
+            "==",
+            null,
+            "==a == b==",
+            [0, 10],
+            true,
+            "a == b",
+        ],
+        [
+            "a ==b== pair removed as before",
+            "a ==b== c",
+            [4, 4],
+            "==",
+            [2, 7],
+            "a b c",
+            [2, 2],
+            false,
+            "a ==b== c",
+        ],
+        [
+            "a ~a~ pair removed as before",
+            "x ~a~ y",
+            [3, 3],
+            "~",
+            [2, 5],
+            "x a y",
+            [2, 2],
+            false,
+            "x ~a~ y",
+        ],
+        [
+            "a = inside a word wrapped as before",
+            "the x=1 case",
+            [4, 7],
+            "==",
+            null,
+            "the ==x=1== case",
+            [4, 11],
+            true,
+            "the x=1 case",
+        ],
+    ])(
+        "must toggle %s",
         (
             _name,
             document,

@@ -18,6 +18,7 @@ import {
     charAt,
     charBefore,
     eachNodeIn,
+    isEscapable,
     isMarkdownMarker,
     isMarkerCharacter,
     isMarkerText,
@@ -289,8 +290,9 @@ export const wrapTarget = (
     characters: string,
 ): Wrap => {
     const plain = planWrap(state, tree, block, target, characters);
-    // Markers the parser doesn't know pair by the GFM flanking rules too (R3k), but get no escapes.
-    const escapes = isMarkdownMarker(characters) ? [false, true] : [false];
+    // Markers the parser doesn't know pair by the GFM flanking rules too (R3k), and get escapes
+    // like Markdown's (R3f).
+    const escapes = [false, true];
     const options = [
         () => target,
         () => widenOverNeighbours(state, tree, block, target, characters),
@@ -330,7 +332,8 @@ export const wrapTarget = (
  * marker as its partner (R3f: `2\**3*`). Code takes a run of backticks that no stray run in the
  * block and no run in the target can close (R3g), with a space inside when the code starts or
  * ends with a backtick; with `escape`, a stray run touching the target gets backslashes instead
- * (`` `e`\` ``). Markers the parser doesn't know merge their text pairs inside the target.
+ * (`` `e`\` ``). Markers the parser doesn't know merge their text pairs inside the target and,
+ * with `escape`, escape the characters of their text that no pair owns in or touching it.
  */
 export const planWrap = (
     state: EditorState,
@@ -377,6 +380,7 @@ export const planWrap = (
             );
             wrap.merged.sort((a, b) => a.open.from - b.open.from);
         }
+        if (escape) wrap.escapes = textLiteralsAround(state, tree, block, target, characters);
         return wrap;
     }
     wrap.merged = innerPairs(state, tree, target, characters).filter(
@@ -481,6 +485,35 @@ const literalsAround = (
         if (charAt(state, at) === char && isLiteral(state, tree, at)) found.add(at);
     }
     return [...found].sort((a, b) => a - b);
+};
+
+/**
+ * The characters of configured marker text, in or touching a target, that no text pair owns, no
+ * backslash escapes and no code span or other literal text holds: next to the new marker they
+ * would make a longer run, which is literal (R3k), so they get a backslash too (R3f: `=` + `==`
+ * gives `==\===`).
+ */
+const textLiteralsAround = (
+    state: EditorState,
+    tree: Tree,
+    block: Span,
+    target: Span,
+    characters: string,
+): number[] => {
+    const owned = new Set<number>();
+    for (const [open, close] of textPairs(state, tree, block, characters)) {
+        for (let at = 0; at < characters.length; at++) owned.add(open + at).add(close + at);
+    }
+    const free = (at: number) =>
+        characters.includes(charAt(state, at)) &&
+        isEscapable(charAt(state, at)) &&
+        !owned.has(at) &&
+        isLiteral(state, tree, at);
+    const found: number[] = [];
+    for (let at = target.from - 1; at >= block.from && free(at); at--) found.push(at);
+    for (let at = target.from; at < target.to; at++) if (free(at)) found.push(at);
+    for (let at = target.to; at < block.to && free(at); at++) found.push(at);
+    return found.sort((a, b) => a - b);
 };
 
 /** The pairs styled with these markers that lie whole inside the target. */
