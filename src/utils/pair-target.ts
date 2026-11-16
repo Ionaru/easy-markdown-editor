@@ -823,10 +823,17 @@ const widenOverBrackets = (state: EditorState, tree: Tree, block: Span, target: 
  * Whether a span that shares a marker with a run next to it reads active at the toggled
  * selection, `from`..`to` with the new markers: the selection, as it is or moved past the marker
  * characters at its edges, must lie inside it (rule 1). `~*` + `**` gives `**~***`, whose bold
- * leaves the old star out.
+ * leaves the old star out. Moved, it must not also lie in a span of the style around it as it
+ * is, which reads first: `2_` + `__` inside a bold gives `__2___`, read as the outer bold.
  */
 const readsAfter = (text: string, span: SyntaxNode, from: number, to: number): boolean => {
     if (span.from <= from && to <= span.to) return true;
+    // A span of the style around it that holds the selection as it is reads first.
+    for (let up = span.parent; up; up = up.parent) {
+        if (NODE_STYLES[up.name] === NODE_STYLES[span.name] && up.from <= from && to <= up.to) {
+            return false;
+        }
+    }
     while (from < to && isMarkerCharacter(text.charAt(from))) from++;
     while (to > from && isMarkerCharacter(text.charAt(to - 1))) to--;
     return from < to && span.from <= from && to <= span.to;

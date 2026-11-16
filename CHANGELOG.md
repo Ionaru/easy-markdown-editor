@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons breaking a table in the preview when a line of `===` follows it: selecting the `|---|---|` row and clicking Strikethrough gave `~~|---|---|~~`, and the table rendered as text. Markers no longer go into a table's header or delimiter row there.
 - Toolbar style buttons splitting a paragraph when the new pair merged a span whose marker stood alone on a line: Code over a paragraph whose second line held only a code span's closing backtick removed that backtick, leaving a blank line and two paragraphs without code. Such spans now stay inside the new pair.
 - Toolbar style buttons inserting an empty pair that closed an earlier unclosed marker into a styled span: Italic with the cursor in `()` of `**note () here` gave `**note (**) here`, which renders `note (` bold, and the next click added more stars. Such an empty pair is no longer inserted.
+- Toolbar style buttons with several cursors removing an outer bold on the second click: with a cursor at the start of `a**/2_ f**` and `2_` selected, Bold as `__` gave `__a__**/__2___ f**`, and clicking again removed the bold around `/2_ f`. Both ranges now share one pair, which the second click removes.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

@@ -5038,3 +5038,97 @@ describe("empty pairs closing stray markers", () => {
         },
     );
 });
+
+describe("shared markers read through an outer span", () => {
+    it.each<
+        [
+            string,
+            string,
+            [number, number][],
+            string,
+            [number, number] | null,
+            string,
+            [number, number][],
+            boolean,
+            string,
+        ]
+    >([
+        [
+            "two ranges where the second would share a marker inside an outer bold",
+            "a**/2_ f**",
+            [
+                [0, 0],
+                [4, 6],
+            ],
+            "__",
+            null,
+            "__a**/2___ f**",
+            [[0, 10]],
+            true,
+            "a**/2_ f**",
+        ],
+        [
+            "one range sharing a marker inside an outer bold",
+            "a**/2_ f**",
+            [[4, 6]],
+            "__",
+            null,
+            "a**/__2___ f**",
+            [[4, 10]],
+            true,
+            "a**/2_ f**",
+        ],
+        [
+            "one range read through the bold around it",
+            "**a 2_ b**",
+            [[4, 6]],
+            "__",
+            [0, 10],
+            "a 2_ b",
+            [[2, 4]],
+            false,
+            "a __2___ b",
+        ],
+        [
+            "a cursor after a token of marker characters",
+            "~*",
+            [[2, 2]],
+            "**",
+            null,
+            "**~\\***",
+            [[0, 7]],
+            true,
+            "~\\*",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            ranges,
+            style,
+            expectedCheck,
+            expectedDoc,
+            expectedRanges,
+            expectedActive,
+            expectedAgain,
+        ) => {
+            expect.assertions(6);
+
+            const editor = getMultiEditor(document, ranges);
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
+                expectedRanges,
+            );
+            expect(checkBlock(editor, style) !== null).toBe(expectedActive);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
+            expect(editor.state.selection.ranges.length).toBeGreaterThan(0);
+        },
+    );
+});
