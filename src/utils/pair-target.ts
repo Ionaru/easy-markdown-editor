@@ -9,18 +9,23 @@ import { EditorState } from "@codemirror/state";
 
 import { lineContentStart, type Part, trimPart } from "./markdown-blocks.js";
 import {
+    atomAround,
     charAfter,
     charAt,
     charBefore,
     isMarkdownMarker,
     isMarkerCharacter,
+    isMarkerText,
+    isMarkNode,
     isMirrored,
     isSpace,
     isWordCharacter,
     nestableContent,
+    NODE_STYLES,
     type Pair,
     type Span,
     STYLE_NODES,
+    styleOf,
     stylePair,
     type SyntaxNode,
     type Tree,
@@ -62,7 +67,12 @@ export const findTarget = (state: EditorState, tree: Tree, part: Part): Span => 
         return widenToAtom(state, tree, block, { from: first?.from ?? from, to: last?.to ?? to });
     }
 
-    const cursor = part.from;
+    // A code span of only markers is the toolbar's empty code pair with others nested in it.
+    const atom = atomAround(tree, part.from);
+    if (atom && !isMarkerText(state.sliceDoc(atom.from, atom.to))) {
+        return widenToAtom(state, tree, block, atom);
+    }
+    const cursor = pastMarkerRun(state, tree, part.from);
     if (isAtEmptyPoint(state, cursor)) return { from: cursor, to: cursor };
     if (isWordCharacter(charBefore(state, cursor)) || isWordCharacter(charAfter(state, cursor))) {
         const word = wordsAround(state, block, cursor).find(
@@ -90,6 +100,24 @@ const LINK_PARTS = new Set(["URL", "LinkTitle", "LinkLabel"]);
 const linkOfPart = (node: SyntaxNode): SyntaxNode | null => {
     const link = node.parent;
     return LINK_PARTS.has(node.name) && link && /^(Link|Image)$/.test(link.name) ? link : null;
+};
+
+/**
+ * Moves a cursor that sits inside a parsed span's marker (`x *|*a**`) to the edge of that run of
+ * marker characters nearest the span's content, so the target doesn't split the marker.
+ */
+const pastMarkerRun = (state: EditorState, tree: Tree, position: number): number => {
+    const node = tree.resolveInner(position, 1);
+    const span = node.parent;
+    if (!isMarkNode(node, position) || !span || span.name === "InlineCode") return position;
+    const char = charAt(state, position);
+    let edge = position;
+    if (span.firstChild?.from === node.from) {
+        while (charAt(state, edge) === char) edge++;
+    } else {
+        while (charAt(state, edge - 1) === char) edge--;
+    }
+    return edge;
 };
 
 /**
@@ -171,7 +199,9 @@ const widenToAtom = (state: EditorState, tree: Tree, block: Span, target: Span):
 
 /**
  * Detects a collapsed cursor where a new pair goes in empty: between whitespace, or in the middle of
- * a mirrored run of punctuation (`**|**`, `"|"`, `(|)`) that no letter or digit touches.
+ * a mirrored run of punctuation (`**|**`, `"|"`, `(|)`) that no letter or digit touches. The pair
+ * must read back as an empty pair, so the marker characters next to the cursor have to end in
+ * characters that mirror (`x *|*a` gets no empty pair).
  */
 const isAtEmptyPoint = (state: EditorState, cursor: number): boolean => {
     let depth = 0;
@@ -184,7 +214,10 @@ const isAtEmptyPoint = (state: EditorState, cursor: number): boolean => {
     const before = charBefore(state, cursor - depth);
     const after = charAfter(state, cursor + depth);
     if (depth === 0) return isSpace(before) && isSpace(after);
-    return !isWordCharacter(before) && !isWordCharacter(after);
+    if (isWordCharacter(before) || isWordCharacter(after)) return false;
+    let run = 0;
+    while (run < depth && isMarkerCharacter(charAt(state, cursor - run - 1))) run++;
+    return run < depth || (isSpace(before) && isSpace(after));
 };
 
 /**
@@ -354,11 +387,12 @@ export const wrapsRender = (
         text += state.sliceDoc(position, end);
         if (line.to >= block.to) break;
     }
+    const style = styleOf(characters);
     const found = wraps.map(() => false);
     const byOpen = new Map(opens.map((at, index) => [at, index]));
     parser.parse(text).iterate({
         enter: (ref) => {
-            if (!STYLE_NODES.has(ref.name)) return;
+            if (NODE_STYLES[ref.name] !== style) return;
             for (let at = ref.from; at > ref.from - 3 && at >= 0; at--) {
                 const index = byOpen.get(at);
                 if (index === undefined) continue;

@@ -631,9 +631,9 @@ describe("nesting inside an empty pair of another style", () => {
             11,
             undefined,
             "~~",
-            "Some text ~~**foo**~~ more text",
-            10,
-            21,
+            "Some text **~~foo~~** more text",
+            12,
+            19,
         ],
         ["selection not collapsed (thematic break, unchanged)", "****", 1, 3, "~~", "****", 1, 3],
         ["nothing after the cursor", "\u{1F600}", 2, undefined, "**", "**\u{1F600}**", 0, 6],
@@ -827,19 +827,19 @@ describe("a single-character style inside a doubled pair", () => {
         expect(checkBlock(editor, characters)).toBeNull();
     });
 
-    it.each<[string, string, number, string, number]>([
-        ["empty pair that is not mirrored", "**~**", 4, "**~****", 5],
-        ["cursor splitting the closing bold marker", "**(foo)**", 8, "**(foo)****", 9],
+    it.each<[string, string, number, string, number, number]>([
+        ["empty pair that is not mirrored", "**~**", 4, "***~***", 0, 7],
+        ["cursor splitting the closing bold marker", "**(foo)**", 8, "***(foo)***", 0, 11],
     ])(
-        "must keep today's toggle result (%s)",
-        (_name, document, anchor, expectedDoc, expectedCursor) => {
+        "must wrap the whole bold span (%s)",
+        (_name, document, anchor, expectedDoc, expectedFrom, expectedTo) => {
             expect.assertions(3);
 
             const editor = getEditor(document, { anchor });
             toggleBlock(editor, "*");
             expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.main.from).toBe(expectedCursor);
-            expect(editor.state.selection.main.to).toBe(expectedCursor);
+            expect(editor.state.selection.main.from).toBe(expectedFrom);
+            expect(editor.state.selection.main.to).toBe(expectedTo);
         },
     );
 
@@ -1409,7 +1409,7 @@ describe("a new pair must parse", () => {
         ["a **b** c", "a **b** c", 0, undefined, "**", null, "**a** **b** c", 0, 5],
         ["see [link](u)", "see [link](u)", 7, undefined, "**", null, "see [**link**](u)", 5, 13],
         ["*a *b* c*", "*a *b* c*", 0, undefined, "~~", null, "~~*a *b* c*~~", 0, 13],
-        ["*a*_b_", "*a*_b_", 5, undefined, "*", null, "*a*_*b*_", 4, 7],
+        ["*a*_b_", "*a*_b_", 5, undefined, "*", { from: 3, to: 6, content: "b" }, "*a*b", 3, 4],
     ])(
         "must give a pair that parses (%s)",
         (_name, document, anchor, head, style, expectedCheck, expectedDoc, from, to) => {
@@ -1791,6 +1791,207 @@ describe("overlapping ranges", () => {
             expect.assertions(3);
 
             const editor = getMultiEditor(document, ranges, main);
+            const result = checkBlock(editor, style);
+            expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
+                expectedRanges,
+            );
+        },
+    );
+});
+
+describe("marker forms and code spans", () => {
+    it.each<
+        [
+            string,
+            string,
+            number,
+            number | undefined,
+            string,
+            [number, number] | null,
+            string,
+            number,
+            number,
+        ]
+    >([
+        [
+            "empty code pair between blocks",
+            "a\n\n````\n\nb",
+            5,
+            undefined,
+            "`",
+            [3, 7],
+            "a\n\n\n\nb",
+            3,
+            3,
+        ],
+        [
+            "bold selection around a thematic break and underscore bold",
+            "**a**\n\n___\n\n__b__",
+            0,
+            17,
+            "**",
+            [0, 5],
+            "a\n\n___\n\nb",
+            0,
+            9,
+        ],
+        [
+            "cursor in a bold opener with a closer after a paren",
+            "x (**(a)**) y",
+            4,
+            undefined,
+            "*",
+            null,
+            "x *(**(a)**)* y",
+            2,
+            13,
+        ],
+        ["empty underscore italic pair", "a ** b", 3, undefined, "_", [2, 4], "a  b", 2, 2],
+        [
+            "strikethrough off inside italic",
+            "a *~~*word*~~* b",
+            5,
+            11,
+            "~~",
+            [3, 13],
+            "a *word* b",
+            3,
+            7,
+        ],
+        ["empty underscore bold pair", "a ____ b", 4, undefined, "**", [2, 6], "a  b", 2, 2],
+        [
+            "empty underscore italic pair, star style",
+            "a __ b",
+            3,
+            undefined,
+            "*",
+            [2, 4],
+            "a  b",
+            2,
+            2,
+        ],
+        ["empty code pair of two backticks", "a ```` b", 4, undefined, "`", [2, 6], "a  b", 2, 2],
+        [
+            "cursor in a bold opener before a code span",
+            "x **`code`** y",
+            3,
+            undefined,
+            "~~",
+            null,
+            "x ~~**`code`**~~ y",
+            2,
+            16,
+        ],
+        [
+            "cursor in an italic opener before a link",
+            "**[link](u)** y",
+            1,
+            undefined,
+            "*",
+            null,
+            "***[link](u)*** y",
+            0,
+            15,
+        ],
+        [
+            "cursor in a strikethrough marker",
+            "x ~~(a)~~ y",
+            3,
+            undefined,
+            "**",
+            null,
+            "x **~~(a)~~** y",
+            2,
+            13,
+        ],
+        [
+            "cursor in an italic opener at the start of parens",
+            "(**(a)**)",
+            2,
+            undefined,
+            "*",
+            null,
+            "*(**(a)**)*",
+            0,
+            11,
+        ],
+        [
+            "stars inside a code span",
+            "use `x ** 2` here",
+            8,
+            undefined,
+            "*",
+            null,
+            "use *`x ** 2`* here",
+            4,
+            14,
+        ],
+        [
+            "cursor between spaces in a code span",
+            "x `a  b` y",
+            5,
+            undefined,
+            "**",
+            null,
+            "x **`a  b`** y",
+            2,
+            12,
+        ],
+        ["cursor at the end of a word", "a b", 1, undefined, "*", null, "*a* b", 0, 3],
+        ["cursor at the end of the document", "hello ", 6, undefined, "*", null, "hello **", 7, 7],
+        [
+            "cursor in a table cell",
+            "| a | b |\n| - | - |\n| cell | x |",
+            22,
+            undefined,
+            "**",
+            null,
+            "| a | b |\n| - | - |\n| **cell** | x |",
+            22,
+            30,
+        ],
+    ])(
+        "must read and toggle marker forms and code spans (%s)",
+        (_name, document, anchor, head, style, expectedCheck, expectedDoc, from, to) => {
+            expect.assertions(4);
+
+            const editor = getEditor(document, { anchor, head });
+            const result = checkBlock(editor, style);
+            expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.main.from).toBe(from);
+            expect(editor.state.selection.main.to).toBe(to);
+        },
+    );
+
+    it.each<
+        [string, string, [number, number][], string, [number, number] | null, string, number[][]]
+    >([
+        [
+            "cursors in two words",
+            "a b",
+            [
+                [0, 0],
+                [2, 2],
+            ],
+            "**",
+            null,
+            "**a** **b**",
+            [
+                [0, 5],
+                [6, 11],
+            ],
+        ],
+    ])(
+        "must toggle several ranges (%s)",
+        (_name, document, ranges, style, expectedCheck, expectedDoc, expectedRanges) => {
+            expect.assertions(3);
+
+            const editor = getMultiEditor(document, ranges);
             const result = checkBlock(editor, style);
             expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
             toggleBlock(editor, style);

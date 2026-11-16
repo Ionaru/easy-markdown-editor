@@ -1,3 +1,4 @@
+import { markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import {
     type ChangeSpec,
@@ -7,19 +8,27 @@ import {
 } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
-import { eachPart, type Part } from "./markdown-blocks.js";
+import { contentAround, eachPart, lineContentStart, type Part } from "./markdown-blocks.js";
 import {
+    atomAround,
     charAfter,
     charAt,
     charBefore,
     hasWordCharacter,
     isMarkdownMarker,
     isMarkerCharacter,
+    isMarkerText,
+    isMarkNode,
     isMirrored,
     isSpace,
+    nestableContent,
+    NODE_STYLES,
     type Pair,
     type Span,
+    STYLE_NODES,
+    styleOf,
     stylePair,
+    type SyntaxNode,
     type Tree,
 } from "./markdown-inline.js";
 import { findTarget, type Wrap, wrapTarget } from "./pair-target.js";
@@ -210,9 +219,11 @@ const planChanges = (
     const specs = new Map<string, ChangeSpec>();
     const remove = ({ from, to }: Span) => specs.set(`${from}-${to}`, { from, to });
     for (const step of steps) {
-        if (step.remove) {
-            remove(step.remove.open);
-            remove(step.remove.close);
+        if (!step.remove) continue;
+        const block = step.part.block;
+        for (const pair of [step.remove, ...redundantPairs(state, tree, block, step.remove)]) {
+            remove(pair.open);
+            remove(pair.close);
         }
     }
     const inserts: ChangeSpec[] = [];
@@ -235,6 +246,92 @@ const planChanges = (
         }
     }
     return [...specs.values(), ...inserts];
+};
+
+/**
+ * The same-style pairs right inside a pair being removed whose markers would then touch the
+ * markers of an outer pair of that style: they go too, since the outer pair already styles their
+ * text (R3c). That is when the touching runs would re-pair (`*~~*a*~~*` minus the strikethrough
+ * reads as bold), or when both of a pair's markers touch the outer pair's (`**~~**a**~~**` would
+ * become `****a****`). A pair touching on one side only and nesting as before stays, as it was
+ * there before a toggle wrapped it (`**a* b*`).
+ */
+const redundantPairs = (state: EditorState, tree: Tree, block: Span | null, pair: Pair): Pair[] => {
+    const spanOf = (position: number, side: -1 | 1): SyntaxNode | null => {
+        const node = tree.resolveInner(position, side);
+        const span = node.parent;
+        const mark = side > 0 ? node.from === position : node.to === position;
+        return mark && span && NODE_STYLES[span.name] && node !== span ? span : null;
+    };
+    const found: Pair[] = [];
+    const bothSides: Pair[] = [];
+    for (const [outside, inside, side] of [
+        [pair.open.from, pair.open.to, 1],
+        [pair.close.to, pair.close.from, -1],
+    ] as const) {
+        if (
+            charAt(state, outside - (side > 0 ? 1 : 0)) !==
+            charAt(state, inside - (side > 0 ? 0 : 1))
+        ) {
+            continue;
+        }
+        const outer = spanOf(outside, side > 0 ? -1 : 1);
+        const inner = spanOf(inside, side);
+        if (!outer || !inner || NODE_STYLES[outer.name] !== NODE_STYLES[inner.name]) continue;
+        const open = inner.firstChild;
+        const close = inner.lastChild;
+        if (!open || !close || open.from === close.from) continue;
+        const twin = found.find((other) => other.open.from === open.from);
+        if (twin) bothSides.push(twin);
+        else
+            found.push({
+                open: { from: open.from, to: open.to },
+                close: { from: close.from, to: close.to },
+            });
+    }
+    if (found.length === bothSides.length || !block) return found;
+    // Only when they would re-pair: the other styles read the same without them going.
+    const node = tree.resolveInner(pair.open.from, 1).parent;
+    const removed = node ? NODE_STYLES[node.name] : undefined;
+    const before = otherStyles(blockText(state, block, []), removed);
+    return otherStyles(blockText(state, block, [pair.open, pair.close]), removed) === before
+        ? bothSides
+        : found;
+};
+
+/** The block's content with some spans cut out, continuation-line prefixes left out. */
+const blockText = (state: EditorState, block: Span, cuts: Span[]): string => {
+    const sorted = [...cuts].sort((a, b) => a.from - b.from);
+    let text = "";
+    for (let line = state.doc.lineAt(block.from); ; line = state.doc.line(line.number + 1)) {
+        let position = lineContentStart(block, line);
+        const end = Math.min(line.to, block.to);
+        if (line.from > block.from) text += "\n";
+        for (const cut of sorted) {
+            if (cut.from < position || cut.from > end) continue;
+            text += state.sliceDoc(position, cut.from);
+            position = cut.to;
+        }
+        text += state.sliceDoc(position, end);
+        if (line.to >= block.to) break;
+    }
+    return text;
+};
+
+/** The styled text of a parse, other than one style: each span's style and unmarked text. */
+const otherStyles = (text: string, except: string | undefined): string => {
+    const found: string[] = [];
+    markdownLanguage.parser.parse(text).iterate({
+        enter: (ref) => {
+            const style = NODE_STYLES[ref.name];
+            if (!style || style === except) return;
+            const open = ref.node.firstChild;
+            const close = ref.node.lastChild;
+            if (open && close)
+                found.push(`${style}:${text.slice(open.to, close.from).replace(/[*_~`]/g, "")}`);
+        },
+    });
+    return found.sort().join("|");
 };
 
 /**
@@ -320,7 +417,10 @@ const findPair = (state: EditorState, tree: Tree, part: Part, characters: string
  * Reads the run of marker characters around a collapsed cursor as nested empty pairs, as the
  * toolbar leaves them (`**~~|~~**`). The run must mirror itself around the cursor, and what lies
  * just outside it must mirror too, so a cursor between the stars of a closing marker
- * (`**foo*|*`) doesn't count.
+ * (`**foo*|*`) doesn't count. Markup in a code span (or other literal text) is literal, unless
+ * the code span holds only markers: the toolbar's empty code pair with others nested in it
+ * (`` `*|*` ``). A run that opens or closes a parsed span with a letter or digit in it is that
+ * span's marker, not an empty pair; the toolbar's own `**~~*|*~~**` parses as a span without one.
  */
 const findEmptyPair = (
     state: EditorState,
@@ -329,6 +429,9 @@ const findEmptyPair = (
     characters: string,
 ): Pair | null => {
     if (!isMarkdownMarker(characters)) return null;
+    const atom = atomAround(tree, cursor);
+    if (atom && !isMarkerText(state.sliceDoc(atom.from, atom.to))) return null;
+    if (markerAround(state, tree, cursor)) return null;
     let size = 0;
     while (
         isMarkerCharacter(charAt(state, cursor - size - 1)) &&
@@ -355,7 +458,7 @@ const findEmptyPair = (
         const lengths =
             char === "*" || char === "_" ? ({ 1: [1], 2: [2], 3: [1, 2] }[group] ?? []) : [group];
         for (const length of lengths) {
-            if (char.repeat(length) === characters) {
+            if (styleOf(char.repeat(length)) === styleOf(characters)) {
                 const mirror = cursor + (cursor - inner);
                 return {
                     open: { from: inner - length, to: inner },
@@ -452,4 +555,38 @@ const findTextPair = (state: EditorState, part: Part, characters: string): Pair 
         open = open > 0 ? text.lastIndexOf(characters, open - 1) : -1;
     }
     return null;
+};
+
+/**
+ * A cursor strictly inside a marker of a parsed span that holds text. Not when that marker took
+ * its partner from another span: the toolbar's empty pair inside a bold span (`**a (*|*) b**`)
+ * pairs with the bold's opener until something is typed, and stays the empty pair.
+ */
+const markerAround = (state: EditorState, tree: Tree, position: number): boolean => {
+    const node = tree.resolveInner(position, 1);
+    const span = node.parent;
+    if (!isMarkNode(node, position) || !span) return false;
+    const content = nestableContent(span) ?? { from: span.from, to: span.to };
+    if (!hasWordCharacter(state.sliceDoc(content.from, content.to))) return false;
+    return !takesPartner(state, span, node);
+};
+
+/** The span's other marker still opens or closes a span once this marker is gone. */
+const takesPartner = (state: EditorState, span: SyntaxNode, mark: SyntaxNode): boolean => {
+    const other = span.firstChild?.from === mark.from ? span.lastChild : span.firstChild;
+    const block = contentAround(state, span);
+    if (!other || !block) return false;
+    const cut = { from: mark.from, to: mark.to };
+    const cuts = other.from > cut.from ? [cut] : [];
+    const offset = blockText(state, { from: block.from, to: other.from }, cuts).length;
+    const text = blockText(state, block, [cut]);
+    const found = markdownLanguage.parser.parse(text).resolveInner(offset, 1);
+    const parent = found.parent;
+    return (
+        found.from === offset &&
+        parent !== null &&
+        STYLE_NODES.has(parent.name) &&
+        (parent.firstChild?.from === offset || parent.lastChild?.from === offset) &&
+        parent.firstChild?.from !== parent.lastChild?.from
+    );
 };

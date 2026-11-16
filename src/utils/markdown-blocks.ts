@@ -77,6 +77,14 @@ const eachBlock = (
     walk(tree.topNode);
 };
 
+/** The inline content of the block that holds a node, or null outside one. */
+export const contentAround = (state: EditorState, node: SyntaxNode): Span | null => {
+    for (let block: SyntaxNode | null = node; block; block = block.parent) {
+        if (INLINE_BLOCKS.has(block.name)) return inlineContent(state, block);
+    }
+    return null;
+};
+
 /** The inline content of a leaf block, without its markers and edge whitespace; null for none. */
 const inlineContent = (state: EditorState, node: SyntaxNode): Span | null => {
     if (!INLINE_BLOCKS.has(node.name)) return null;
