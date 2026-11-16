@@ -5443,3 +5443,93 @@ describe("open fences, task text and empty cells", () => {
         },
     );
 });
+
+describe("empty pairs on blank lines", () => {
+    it.each<[string, string, number, string, string, number]>([
+        [
+            "a blank line under a paragraph with a stray double backtick",
+            "a ``b\n",
+            6,
+            "`",
+            "a ``b\n````",
+            8,
+        ],
+        [
+            "a blank quote line under a list item with a stray double backtick",
+            "> - *éx ``_\n>\n\nz",
+            13,
+            "`",
+            "> - *éx ``_\n>````\n\nz",
+            15,
+        ],
+        [
+            "a blank line below a stray double backtick after a closed fence",
+            "````\n***\n\n\n````\n😀__``[](u)\n",
+            28,
+            "`",
+            "````\n***\n\n\n````\n😀__``[](u)\n````",
+            30,
+        ],
+        ["a blank line after a paragraph", "text\n\n", 5, "**", "text\n****\n", 7],
+        ["a bare list marker line", "- a\n-", 5, "*", "- a\n-**", 6],
+        ["a bare ordered marker with padding", "1.     ", 7, "**", "1.     ****", 9],
+        [
+            "a blank line joining an HTML block",
+            "<div>\n\n(a\n</div>",
+            6,
+            "**",
+            "<div>\n****\n(a\n</div>",
+            8,
+        ],
+    ])("must toggle %s", (_name, document, position, style, expectedDoc, expectedCursor) => {
+        expect.assertions(6);
+
+        const editor = getEditor(document, { anchor: position, head: position });
+        expect(checkBlock(editor, style)).toBeNull();
+
+        toggleBlock(editor, style);
+        expect(editor.state.doc.toString()).toBe(expectedDoc);
+        expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+            [expectedCursor, expectedCursor],
+        ]);
+        expect(checkBlock(editor, style)).not.toBeNull();
+
+        toggleBlock(editor, style);
+        expect(editor.state.doc.toString()).toBe(document);
+        expect(editor.state.selection.ranges.length).toBeGreaterThan(0);
+    });
+
+    it.each<[string, string, number, string]>([
+        ["a blank indented line in an indented code block", "    code\n    ", 13, "**"],
+        [
+            "a blank line that would join a code span through a backslash line",
+            "x `\\\n\n1.\n1.\n1.`def",
+            5,
+            "~",
+        ],
+        [
+            "a bare ordered marker that would close a stray pair above",
+            "* x\n  1. ~~<b>x**\n1.",
+            20,
+            "~",
+        ],
+        ["a tilde pair inside indented code after a dash", "\n    -~~", 7, "~"],
+        [
+            "an indented blank line continuing the code block above",
+            "## )\n\n    def\n    )\n    \n.)",
+            24,
+            "__",
+        ],
+    ])("must insert nothing for %s", (_name, document, position, style) => {
+        expect.assertions(3);
+
+        const editor = getEditor(document, { anchor: position, head: position });
+        expect(checkBlock(editor, style)).toBeNull();
+
+        toggleBlock(editor, style);
+        expect(editor.state.doc.toString()).toBe(document);
+        expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+            [position, position],
+        ]);
+    });
+});

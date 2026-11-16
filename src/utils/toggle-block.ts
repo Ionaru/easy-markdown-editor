@@ -244,7 +244,7 @@ const planRanges = (
         }
         const wrap = solo.wrapOf(block, target);
         if (wrap.unread) return true;
-        return wrap.from === wrap.to && !emptyPairReads(state, block, wrap.from, wrap.marker);
+        return wrap.from === wrap.to && !emptyPairReads(state, tree, block, wrap.from, wrap.marker);
     };
     const spans = plans.flatMap((steps, index) =>
         steps.flatMap((step) => {
@@ -363,7 +363,8 @@ const planChanges = (
             if (target.from === target.to) {
                 const wrap = block ? solo.wrapOf(block, target) : null;
                 if (wrap?.unread) return false;
-                return emptyPairReads(state, block, target.from, wrap?.marker ?? characters);
+                const marker = wrap?.marker ?? outsideMarker(state, tree, target.from, characters);
+                return marker !== null && emptyPairReads(state, tree, block, target.from, marker);
             }
             const many = (addsIn.get(block?.from ?? -1) ?? 0) > SOLO_CHECKS;
             return !block || many || !solo.wrapOf(block, target).unread;
@@ -373,10 +374,14 @@ const planChanges = (
     const rounds = adds.length;
     for (let round = 0; ; round++) {
         adds = joinTargets(round < rounds ? adds : joinBlocks(state, tree, adds));
-        // Outside a block, a target keeps its text as it is.
+        // Outside a block, a target keeps its text as it is (an empty code pair takes the run
+        // `outsideMarker` picks).
         const wraps: Wrap[] = adds.map((add) => ({
             ...add.target,
-            marker: characters,
+            marker:
+                add.target.from === add.target.to && !add.steps[0]?.part.block
+                    ? (outsideMarker(state, tree, add.target.from, characters) ?? characters)
+                    : characters,
             pad: false,
             merged: [],
             escapes: [],
@@ -752,10 +757,12 @@ const breaking = (
  */
 const emptyPairReads = (
     state: EditorState,
+    tree: Tree,
     block: Span | null,
     at: number,
     marker: string,
 ): boolean => {
+    if (!block && !readsOutside(state, tree, at, marker)) return false;
     if (!isMarkdownMarker(marker)) {
         const own = (char: string) => char !== "" && marker.includes(char);
         if (own(charBefore(state, at)) || own(charAfter(state, at))) return false;
@@ -768,7 +775,6 @@ const emptyPairReads = (
     while (charAt(state, at - run - 1) === char && charAt(state, at + run) === char) run++;
     if (block && joinsSpan(state, block, at, run, marker)) return false;
     const line = state.doc.lineAt(at);
-    if (!line.text.trim() && joinsCode(state, at, marker)) return false;
     if (block && !run && opensFence(state, block, at, marker)) return false;
     if (!/^[*_~]$/.test(char)) return true;
     const text = state.sliceDoc(line.from, at) + marker + marker + state.sliceDoc(at, line.to);
@@ -806,6 +812,72 @@ const joinsSpan = (
     const parsed = markdownLanguage.parser.parse(text);
     const cursor = before.length + marker.length;
     return markerAround(EditorState.create({ doc: text }), parsed, cursor);
+};
+
+/** Code blocks a blank line under them can continue. */
+const CODE_BLOCKS = new Set(["CodeBlock", "FencedCode"]);
+
+/** How many backtick run lengths `outsideMarker` tries past the configured one. */
+const OUTSIDE_CODE_TRIES = 4;
+
+/**
+ * The marker of the toolbar's empty pair at a point outside any block's content (a blank line, a
+ * blank quote line, a bare list marker): the configured one, or for code the shortest run that
+ * reads there (R3g), since the line may join a paragraph next to it whose runs the pair could
+ * close (`a ``b` above a blank line gets ```` ```` ````, R3o). Null when none of a few does.
+ */
+const outsideMarker = (
+    state: EditorState,
+    tree: Tree,
+    at: number,
+    characters: string,
+): string | null => {
+    if (styleOf(characters) !== "code") return characters;
+    for (
+        let length = characters.length;
+        length <= characters.length + OUTSIDE_CODE_TRIES;
+        length++
+    ) {
+        const marker = "`".repeat(length);
+        if (readsOutside(state, tree, at, marker)) return marker;
+    }
+    return null;
+};
+
+/**
+ * Whether the toolbar's empty pair at a point outside any block's content reads there once it is
+ * in place. The line may join a paragraph next to it (R2c: a blank line, or a blank quote line
+ * under a list item, takes text as a lazy continuation), where the pair could land in a code span
+ * or pair with a stray run into a span with text whose marker the cursor sits in (R2d), or go on
+ * an indented code block above (rule 10). Joining an HTML block above, or making an indented line
+ * code, is the toolbar's empty pair still (R3h). The top-level blocks around the line are parsed
+ * with the pair in place, within `PARTNER_REACH` of it.
+ */
+const readsOutside = (state: EditorState, tree: Tree, at: number, marker: string): boolean => {
+    const line = state.doc.lineAt(at);
+    const above = line.from > 0 ? tree.topNode.childBefore(line.from) : null;
+    const reach = (position: number) =>
+        Math.min(Math.max(position, line.from - PARTNER_REACH), line.to + PARTNER_REACH);
+    // From the top-level block above (a fence above starts there), down to the next blank line:
+    // the lines below may all join the paragraph (empty list items under it are lazy text).
+    const from = state.doc.lineAt(reach(Math.min(line.from, above?.from ?? line.from))).from;
+    let last = line;
+    while (last.number < state.doc.lines && last.to < line.to + PARTNER_REACH) {
+        const next = state.doc.line(last.number + 1);
+        if (!next.text.trim()) break;
+        last = next;
+    }
+    const to = last.to;
+    const before = state.sliceDoc(from, at);
+    const text = before + marker + marker + state.sliceDoc(at, to);
+    const parsed = markdownLanguage.parser.parse(text);
+    const cursor = before.length + marker.length;
+    const start = line.from - from;
+    for (let node: SyntaxNode | null = parsed.resolveInner(cursor, 1); node; node = node.parent) {
+        if (node.name === "InlineCode") return false;
+        if (CODE_BLOCKS.has(node.name) && node.from < start) return false;
+    }
+    return !markerAround(EditorState.create({ doc: text }), parsed, cursor);
 };
 
 /**

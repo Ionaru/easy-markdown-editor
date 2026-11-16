@@ -319,7 +319,12 @@ const cursorPart = (
     // misses a block that ends right at the cursor.
     if (!plain && line.from === line.to) plain = plainBlockAt(tree, position);
     const inside = segments.find((segment) => segment.from <= position && position <= segment.to);
-    if (isPairLine(state, line, position, characters) && !isInsideFence(plain, line)) {
+    // In indented code only when the code starts after the block markers before the pair:
+    // `    -~|~` is code text (rule 10), `    **|**` the toolbar's pair on a blank line (R3h), as
+    // is `1.     **|**`.
+    const found = plain as SyntaxNode | null;
+    const code = found?.name === "CodeBlock" ? found.from : null;
+    if (isPairLine(state, line, position, characters, code) && !isInsideFence(plain, line)) {
         // In the block it sits in, if any, so other ranges in that block group with it (R2o).
         return at(position, plain ? null : (inside?.block ?? null));
     }
@@ -441,7 +446,13 @@ const cellPart = (state: EditorState, row: SyntaxNode, position: number): Part =
  * marker characters that mirrors itself around the cursor, after nothing but block markers
  * (`-**|**`, `>~~|~~`, `==|==` under a paragraph).
  */
-const isPairLine = (state: EditorState, line: Line, cursor: number, characters: string) => {
+const isPairLine = (
+    state: EditorState,
+    line: Line,
+    cursor: number,
+    characters: string,
+    code: number | null = null,
+) => {
     const text = line.text;
     const at = cursor - line.from;
     const own = (char: string | undefined) =>
@@ -452,7 +463,10 @@ const isPairLine = (state: EditorState, line: Line, cursor: number, characters: 
     // A bare bullet's star may touch the pair (`*~~~~` from `*`, R4e), but a thematic break stays
     // one (R3i: `**|*`); the prefix rules out other marker characters.
     if (own(text[at - size - 1]) && isStarRule(text)) return false;
-    return isBlockPrefix(text.slice(0, at - size)) && text.slice(at + size).trim() === "";
+    const before = text.slice(0, at - size);
+    const prefix =
+        isBlockPrefix(before) && (code === null || line.from + before.trimEnd().length <= code);
+    return prefix && text.slice(at + size).trim() === "";
 };
 
 /**
