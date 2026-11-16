@@ -117,6 +117,93 @@ export const lineContentStart = (block: Span, line: Line): number => {
     return line.from + (/^(?:[ \t]*>)*[ \t]*/.exec(line.text)?.[0].length ?? 0);
 };
 
+/** Text of a line that would read as a setext underline under a paragraph line (`=`, `---`). */
+const isUnderlineText = (text: string): boolean => /^(?:=+|-+)[ \t]*$/.test(text);
+
+/**
+ * Whether a continuation line's text, on a line of its own under a paragraph line, starts a block
+ * that interrupts the paragraph (a list item with text, heading, quote, fence, thematic break, or
+ * after indentation an HTML block). In a block's content such a line is text, indented past the
+ * container (they interrupt a paragraph from up to three spaces in), so a parse of the content
+ * alone, which leaves the indentation out, indents it by four spaces again. A bare list marker
+ * (`*`) interrupts nothing and may be lazy, so it isn't indented: a pair's padding after it
+ * (`* ``) makes a list item. `indented`: whitespace came before the text on its line.
+ */
+const opensBlock = (text: string, indented: boolean): boolean =>
+    /^(?:(?:[-+*]|\d{1,9}[.)])[ \t]+\S|#{1,6}(?:[ \t]|$)|```|~~~|>)/.test(text) ||
+    /^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(text) ||
+    (indented && /^<[a-zA-Z/!?]/.test(text));
+
+/**
+ * A lazy continuation line that would read as a setext underline under the line above (`=`, `-`)
+ * in a parse of the content alone: that parse escapes its first character, after any marker a
+ * pair puts at its start (indented instead, it would hide the fence `` ```- `` makes).
+ */
+export const isLazyUnderline = (state: EditorState, block: Span, line: Line): boolean =>
+    line.from > block.from &&
+    isUnderlineText(state.sliceDoc(lineContentStart(block, line), Math.min(line.to, block.to)));
+
+/**
+ * What a parse of a block's content alone puts before its first line: a no-break space where the
+ * content follows other syntax on its line (a task box, a heading's `#`, a table's pipe), so the
+ * text can't start a block there (`- [x] ```a` is no fence); nothing after container markers
+ * only, where a block would start in the document too.
+ */
+export const contentLead = (state: EditorState, block: Span): string => {
+    const line = state.doc.lineAt(block.from);
+    const before = state.sliceDoc(line.from, block.from);
+    return /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)))*[ \t]*$/.test(before) ? "" : "\u00a0";
+};
+
+/** The indentation that keeps a continuation line in its paragraph in a parse of the content. */
+const CONTINUATION_INDENT = "    ";
+
+/**
+ * What a parse of a block's content alone puts before a continuation line's text, which leaves
+ * the line's prefix (quote markers, indentation) out: four spaces for a line that could start a
+ * block (`opensBlock`); a no-break space for a blank one; one space after a line that ends with
+ * an escaped line break, when the line has a prefix. Lezer's subscript (`~a\` then `b~`) runs on
+ * over an escaped line break only into a line that starts at its first column, and that space
+ * keeps it from running on where it doesn't. Otherwise nothing.
+ */
+export const continuationLead = (state: EditorState, block: Span, line: Line): string => {
+    const start = lineContentStart(block, line);
+    const end = Math.min(line.to, block.to);
+    const indented = /[ \t]/.test(charAt(state, start - 1));
+    const text = state.sliceDoc(start, end);
+    if (isUnderlineText(text)) return "";
+    if (opensBlock(text, indented)) return CONTINUATION_INDENT;
+    // A line of only whitespace that Lezer keeps in the block (after a hard break) would end the
+    // paragraph on its own: a no-break space keeps it going, whitespace to the inline parse.
+    if (!text.trim()) return "\u00a0";
+    if (start === line.from || line.number === 1) return "";
+    const above = state.doc.line(line.number - 1);
+    let run = 0;
+    while (above.to - run > above.from && charAt(state, above.to - run - 1) === "\\") run++;
+    return run % 2 === 1 ? " " : "";
+};
+
+/**
+ * The underline of the setext heading whose content a block is (a line break and the `===` or
+ * `---` of the next line), or "". A parse of the content alone ends with it, so its lines stay one
+ * heading: on their own they may read as something else (a table, when one of them looks like a
+ * delimiter row).
+ */
+export const underlineAfter = (state: EditorState, block: Span): string => {
+    const line = state.doc.lineAt(block.to);
+    if (state.sliceDoc(block.to, line.to).trim() !== "" || line.number >= state.doc.lines)
+        return "";
+    const next = state.doc.line(line.number + 1);
+    const start = lineContentStart(block, next);
+    const text = state.sliceDoc(start, next.to);
+    if (!isUnderlineText(text)) return "";
+    // A heading's underline, not a thematic break under a quote or list (`---` after `> a`).
+    const mark = syntaxTree(state).resolveInner(start + (text.length - text.trimStart().length), 1);
+    return mark.name === "HeaderMark" && mark.parent?.name.startsWith("SetextHeading")
+        ? `\n${text.trim()}`
+        : "";
+};
+
 /**
  * Text that holds only block markers: quote markers, list markers (each followed by whitespace,
  * the last one maybe bare) and a heading's `#`s last. The toolbar's empty pair right after it

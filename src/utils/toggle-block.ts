@@ -11,8 +11,11 @@ import { EditorView } from "@codemirror/view";
 
 import {
     contentAround,
+    contentLead,
+    continuationLead,
     eachPart,
     isBlockPrefix,
+    isLazyUnderline,
     isStarRule,
     lineContentStart,
     type Part,
@@ -591,14 +594,20 @@ const redundantPairs = (state: EditorState, tree: Tree, block: Span | null, pair
         : found;
 };
 
-/** The block's content with some spans cut out, continuation-line prefixes left out. */
-const blockText = (state: EditorState, block: Span, cuts: Span[]): string => {
+/**
+ * The block's content with some spans cut out, continuation-line prefixes left out (with what
+ * `continuationLead` puts in their place), after what `contentLead` puts first (`lead`: the span
+ * starts where the parse does, not in the middle of it).
+ */
+const blockText = (state: EditorState, block: Span, cuts: Span[], lead = true): string => {
     const sorted = [...cuts].sort((a, b) => a.from - b.from);
-    let text = "";
+    let text = lead ? contentLead(state, block) : "";
     for (let line = state.doc.lineAt(block.from); ; line = state.doc.line(line.number + 1)) {
         let position = lineContentStart(block, line);
         const end = Math.min(line.to, block.to);
         if (line.from > block.from) text += "\n";
+        if (line.from > block.from) text += continuationLead(state, block, line);
+        if (isLazyUnderline(state, block, line)) text += "\\";
         for (const cut of sorted) {
             if (cut.from < position || cut.from > end) continue;
             text += state.sliceDoc(position, cut.from);

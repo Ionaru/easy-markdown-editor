@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar buttons for custom markers misreading or crossing pairs: with `~` configured for strikethrough, a `~~b~~` span didn't show as struck through and clicking gave `~~~b~~~`, and selecting `x ==a` in `x ==a y== z` with an `==` button gave `==x ==a== y== z`. A configured `~` now also reads `~~` spans, and a custom marker's new pair widens over a pair it would cut and merges it.
 - Toolbar buttons for custom markers such as `==` adding markers that never render when the marker's own characters were already there: selecting the `=` in `a = b` and clicking the button gave `a ===== b`, and each further click added more. Those characters now get a backslash, `a ==\=== b`, so the new pair renders and a second click removes it.
 - Toolbar style buttons adding a pair that renders without the selected text: Bold on `~*` gave `**~***`, a bold `~` and a literal star, so the button stayed inactive and a second click did nothing. The loose star now gets a backslash, `**~\***`, and a second click removes the bold.
+- Toolbar style buttons adding needless backslashes or wider pairs in paragraphs whose continuation lines look like block syntax: selecting both lines of `Text` and an indented `* not a list` and clicking Bold escaped the star, and the backslash stayed after Bold was removed. The check for whether a new pair renders now reads such lines as the document does.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

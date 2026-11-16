@@ -4530,3 +4530,105 @@ describe("pairs that share a marker character", () => {
         },
     );
 });
+
+describe("the parse check reads blocks as the document does", () => {
+    it.each<[string, string, [number, number], string, string, [number, number], string]>([
+        [
+            "an indented star line after a paragraph line, both selected",
+            "Text\n    * not a list",
+            [0, 20],
+            "**",
+            "**Text\n    * not a list**",
+            [0, 25],
+            "Text\n    * not a list",
+        ],
+        [
+            "a tilde and underscore before an escaped line break",
+            "~_\\\n ~",
+            [1, 1],
+            "_",
+            "_~\\__\\\n ~",
+            [0, 5],
+            "~\\_\\\n ~",
+        ],
+        [
+            "a tilde pair across a quoted escaped line break",
+            "> ~a\\\n> b~",
+            [3, 3],
+            "**",
+            "> ~**a**\\\n> b~",
+            [3, 8],
+            "> ~a\\\n> b~",
+        ],
+        [
+            "a task item with a lazy equals line",
+            "- [ ] *!  \n=\n  *\\=\n- x",
+            [16, 16],
+            "__",
+            "- [ ] __*!  \n=\n  *\\=__\n- x",
+            [6, 22],
+            "- [ ] *!  \n=\n  *\\=\n- x",
+        ],
+        [
+            "a quoted block with dash lines and a fence",
+            "> ___-bc `` _)](u)\n-\n-\n  - \n```\n__",
+            [19, 22],
+            "``",
+            "> ```___-bc `` _)](u)\n-\n-\n  -``` \n```\n__",
+            [2, 32],
+            "> ___-bc `` _)](u)\n-\n-\n  - \n```\n__",
+        ],
+        [
+            "a cursor in the first line before an indented star line",
+            "Text\n    * not a list",
+            [2, 2],
+            "**",
+            "**Text**\n    * not a list",
+            [0, 8],
+            "Text\n    * not a list",
+        ],
+        [
+            "an indented quote line after a paragraph line",
+            "one\n    > two",
+            [0, 13],
+            "**",
+            "**one\n    > two**",
+            [0, 17],
+            "one\n    > two",
+        ],
+        [
+            "a list item with a continuation line",
+            "- item\n  text",
+            [2, 13],
+            "**",
+            "- **item\n  text**",
+            [2, 17],
+            "- item\n  text",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            expectedDocument,
+            expectedRange,
+            expectedAgain,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            const { from, to } = editor.state.selection.main;
+            expect([from, to]).toEqual(expectedRange);
+            expect(checkBlock(editor, style)).not.toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
+        },
+    );
+});

@@ -8,7 +8,15 @@ import { markdownLanguage } from "@codemirror/lang-markdown";
 import { language } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 
-import { lineContentStart, type Part, trimPart } from "./markdown-blocks.js";
+import {
+    contentLead,
+    continuationLead,
+    isLazyUnderline,
+    lineContentStart,
+    type Part,
+    trimPart,
+    underlineAfter,
+} from "./markdown-blocks.js";
 import {
     ATOM_NODES,
     atomAround,
@@ -804,15 +812,27 @@ export const wrapsRender = (
     for (const cut of cuts) {
         edits.push({ at: cut.from, to: cut.to, insert: "", order: 3, wrap: -1, side: 0 });
     }
+    // A lazy underline line that the new pairs leave as it is (one they change is no underline;
+    // `- ``` ` is a list item, which the escape would hide).
+    for (let line = state.doc.lineAt(block.from); line.to < block.to;) {
+        line = state.doc.line(line.number + 1);
+        if (!isLazyUnderline(state, block, line)) continue;
+        const at = lineContentStart(block, line);
+        const end = line.to;
+        if (edits.some((edit) => edit.at >= at && edit.at <= end)) continue;
+        edits.push({ at, to: at, insert: "\\", order: 4, wrap: -1, side: 0 });
+    }
     edits.sort((a, b) => a.at - b.at || a.order - b.order);
     const opens = wraps.map(() => -1);
     const closes = wraps.map(() => -1);
     let text = "";
+    text += contentLead(state, block);
     let next = 0;
     for (let line = state.doc.lineAt(block.from); ; line = state.doc.line(line.number + 1)) {
         let position = lineContentStart(block, line);
         const end = Math.min(line.to, block.to);
-        if (line.from > block.from) text += "\n";
+        // What stands in for a continuation line's prefix goes before any marker at its start.
+        if (line.from > block.from) text += "\n" + continuationLead(state, block, line);
         for (let edit = edits[next]; edit && edit.at <= end; edit = edits[++next]) {
             text += state.sliceDoc(position, edit.at);
             position = Math.max(position, edit.to);
@@ -823,6 +843,7 @@ export const wrapsRender = (
         text += state.sliceDoc(position, end);
         if (line.to >= block.to) break;
     }
+    text += underlineAfter(state, block);
     if (!isMarkdownMarker(characters)) {
         const literal: Span[] = [];
         markdownLanguage.parser.parse(text).iterate({
