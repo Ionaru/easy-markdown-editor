@@ -4632,3 +4632,178 @@ describe("the parse check reads blocks as the document does", () => {
         },
     );
 });
+
+describe("pairs that never render", () => {
+    it.each<[string, string, [number, number], string, string, [number, number], string]>([
+        [
+            "a bold and an underscore italic selected as one span",
+            "*one*__two__",
+            [0, 12],
+            "_",
+            "_*one*__two___",
+            [0, 14],
+            "*one*__two__",
+        ],
+        [
+            "an underscore bold and a star italic selected as one span",
+            "__one__*two*",
+            [0, 12],
+            "_",
+            "___one__*two*_",
+            [0, 14],
+            "__one__*two*",
+        ],
+        [
+            "a cursor after a star italic and an underscore bold",
+            "*a*__b__",
+            [8, 8],
+            "_",
+            "_*a*__b___",
+            [0, 10],
+            "*a*__b__",
+        ],
+        [
+            "a cursor after an underscore run inside an italic",
+            "___c_.<b>=_!",
+            [8, 8],
+            "__",
+            "__\\___c_.<b>=___!",
+            [0, 16],
+            "\\___c_.<b>=_!",
+        ],
+        [
+            "an italic that merges into a pair that parses",
+            "say *a* __b__ now",
+            [4, 13],
+            "_",
+            "say _a __b___ now",
+            [4, 13],
+            "say a __b__ now",
+        ],
+        ["a cursor after an italic", "*a* b", [4, 4], "**", "*a* **b**", [4, 9], "*a* b"],
+        ["a cursor after a bare bullet", "* ", [0, 0], "*", "* **", [3, 3], "* "],
+    ])(
+        "must toggle %s so that it reads and restores",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            expectedDocument,
+            expectedRange,
+            expectedAgain,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            const { from, to } = editor.state.selection.main;
+            expect([from, to]).toEqual(expectedRange);
+            expect(checkBlock(editor, style)).not.toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
+        },
+    );
+
+    it.each<[string, string, [number, number], string]>([
+        ["a star italic next to an emoji and a slash", "*a*😀_*/*", [0, 0], "**"],
+        ["a star pair split over two lines", "**x*\n*(***)", [8, 8], "**"],
+        ["a bare bullet marker", "*", [0, 0], "*"],
+    ])(
+        "must insert nothing and keep the selection for %s",
+        (_name, document, [anchor, head], style) => {
+            expect.assertions(4);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+            const { from, to } = editor.state.selection.main;
+            expect([from, to]).toEqual([anchor, head]);
+            expect(checkBlock(editor, style)).toBeNull();
+        },
+    );
+
+    it.each<
+        [
+            string,
+            string,
+            [number, number][],
+            string,
+            { from: number; to: number } | null,
+            string,
+            [number, number][],
+            string,
+        ]
+    >([
+        [
+            "a range that gets nothing next to a range that gets a pair",
+            "*a*😀_*/* x",
+            [
+                [11, 11],
+                [0, 0],
+            ],
+            "**",
+            null,
+            "*a*😀_*/* **x**",
+            [
+                [0, 0],
+                [10, 15],
+            ],
+            "*a*😀_*/* x",
+        ],
+        [
+            "a range that gets nothing next to a pair coming off",
+            "***(*=**f**😀*😀",
+            [
+                [6, 11],
+                [14, 14],
+            ],
+            "**",
+            { from: 6, to: 11 },
+            "***(*=f😀*😀",
+            [
+                [6, 7],
+                [10, 10],
+            ],
+            "***(*=**f**😀*😀",
+        ],
+    ])(
+        "must handle %s",
+        (
+            _name,
+            document,
+            ranges,
+            style,
+            expectedBefore,
+            expectedDocument,
+            expectedRanges,
+            expectedAgain,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getMultiEditor(document, ranges);
+            const before = checkBlock(editor, style);
+            if (expectedBefore === null) {
+                expect(before).toBeNull();
+            } else {
+                expect(before).toMatchObject(expectedBefore);
+            }
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.ranges.map(({ from, to }) => [from, to])).toEqual(
+                expectedRanges,
+            );
+            expect(checkBlock(editor, style) === null).toBe(expectedBefore !== null);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
+        },
+    );
+});

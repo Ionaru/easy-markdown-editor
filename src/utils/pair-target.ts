@@ -52,13 +52,14 @@ import {
 /**
  * A new pair: `marker` goes around `from`..`to` (with a space inside each marker when `pad` is
  * set), the same-style pairs in `merged` go, and a backslash goes before each position in
- * `escapes`.
+ * `escapes`. `unread` marks a pair that never parses, since no wrap of its target does.
  */
 export interface Wrap extends Span {
     marker: string;
     pad: boolean;
     merged: Pair[];
     escapes: number[];
+    unread?: boolean;
 }
 
 const WORD_PART = "[\\p{L}\\p{N}\\p{M}\\u200c\\u200d]+";
@@ -288,7 +289,8 @@ const isAtEmptyPoint = (state: EditorState, cursor: number): boolean => {
  * can't parse, `*(a)*` can), and when unmatched markers in the token break that, only over the
  * letters that touch it. Last come the target's whole lines, then its whole block. Markers the
  * parser doesn't know (`==`) widen the same way, short of the lines, until GFM's flanking rules
- * read their pair (R3k: `==(==a)` can't pair, `==(a)==` can).
+ * read their pair (R3k: `==(==a)` can't pair, `==(a)==` can). When none parses, the plain pair
+ * comes back marked `unread`.
  */
 export const wrapTarget = (
     state: EditorState,
@@ -329,7 +331,73 @@ export const wrapTarget = (
             }
         }
     }
-    return plain;
+    // Then any span of the target's lines around it that cuts nothing, smallest first, and code
+    // with the shortest backtick run nothing inside it can close (a stray run after the target
+    // can't take the new opener).
+    const spans = spansAround(state, tree, block, target);
+    for (const option of [...targets, ...spans]) {
+        for (const escape of escapes) {
+            for (const shortest of styleOf(characters) === "code" ? [false, true] : [false]) {
+                const wrap = planWrap(state, tree, block, option, characters, escape, shortest);
+                if (wrapsRender(state, block, [wrap], characters)[0]) return wrap;
+            }
+        }
+    }
+    // Before nothing, the same options with the same-style spans inside kept, nested, where
+    // merging them leaves no pair that parses (R5a: `*a*__b__` + `_` gives `_*a*__b___`).
+    for (const option of [...targets, ...spans]) {
+        for (const escape of escapes) {
+            if (!planWrap(state, tree, block, option, characters, escape).merged.length) continue;
+            const wrap = planWrap(state, tree, block, option, characters, escape, false, true);
+            if (!wrap.unread && wrapsRender(state, block, [wrap], characters)[0]) return wrap;
+        }
+    }
+    // No pair at all rather than one that never reads (R4f).
+    return { ...plain, unread: true };
+};
+
+/** How many spans around a target the last option of `wrapTarget` tries. */
+const SEARCH_LIMIT = 48;
+
+/** The longest block whose spans the last option searches, since each one costs a parse. */
+const SEARCH_BLOCK = 4000;
+
+/**
+ * The spans of the target's lines that hold it and cut nothing (no word, run of one marker
+ * character, span, link, code span or tag), smallest first, at most `SEARCH_LIMIT` of them; none
+ * in a block longer than `SEARCH_BLOCK`.
+ */
+const spansAround = (state: EditorState, tree: Tree, block: Span, target: Span): Span[] => {
+    if (block.to - block.from > SEARCH_BLOCK) return [];
+    const start = Math.max(block.from, lineContentStart(block, state.doc.lineAt(target.from)));
+    const end = Math.min(block.to, state.doc.lineAt(target.to).to);
+    const edge = (position: number) =>
+        !/[\udc00-\udfff]/.test(charAt(state, position)) &&
+        !(
+            isWordCharacter(charBefore(state, position)) &&
+            isWordCharacter(charAfter(state, position))
+        ) &&
+        !(
+            isMarkerCharacter(charAt(state, position)) &&
+            charAt(state, position - 1) === charAt(state, position)
+        );
+    const froms: number[] = [];
+    const tos: number[] = [];
+    for (let at = target.from; at >= start && froms.length < SEARCH_LIMIT; at--) {
+        if (edge(at) && !isSpace(charAt(state, at))) froms.push(at);
+    }
+    for (let at = target.to; at <= end && tos.length < SEARCH_LIMIT; at++) {
+        if (edge(at) && !isSpace(charAt(state, at - 1))) tos.push(at);
+    }
+    const found: Span[] = [];
+    for (const from of froms) {
+        for (const to of tos) {
+            if (from === target.from && to === target.to) continue;
+            const wide = trimBackslash(state, widenToAtom(state, tree, block, { from, to }));
+            if (wide.from === from && wide.to === to) found.push(wide);
+        }
+    }
+    return found.sort((a, b) => a.to - a.from - (b.to - b.from)).slice(0, SEARCH_LIMIT);
 };
 
 /**
@@ -342,7 +410,8 @@ export const wrapTarget = (
  * ends with a backtick; with `escape`, a stray run touching the target gets backslashes instead
  * (`` `e`\` ``); with `shortest`, only the runs in the target count. Markers the parser doesn't
  * know merge their text pairs inside the target and, with `escape`, escape the characters of
- * their text that no pair owns in or touching it.
+ * their text that no pair owns in or touching it. With `nest`, Markdown markers other than code
+ * keep the same-style spans inside the target, for when no merge parses (R5a).
  */
 export const planWrap = (
     state: EditorState,
@@ -351,6 +420,8 @@ export const planWrap = (
     requested: Span,
     characters: string,
     escape = false,
+    shortest = false,
+    nest = false,
 ): Wrap => {
     const markdown = isMarkdownMarker(characters);
     let target = requested;
@@ -392,14 +463,19 @@ export const planWrap = (
         if (escape) wrap.escapes = textLiteralsAround(state, tree, block, target, characters);
         return wrap;
     }
-    wrap.merged = innerPairs(state, tree, target, characters).filter(
-        (pair) => !uncoversBlock(state, block, target, pair),
-    );
     if (styleOf(characters) !== "code") {
+        if (!nest) {
+            wrap.merged = innerPairs(state, tree, target, characters).filter(
+                (pair) => !uncoversBlock(state, block, target, pair),
+            );
+        }
         if (escape)
             wrap.escapes = literalsAround(state, tree, block, target, characters.charAt(0), true);
         return wrap;
     }
+    wrap.merged = innerPairs(state, tree, target, characters).filter(
+        (pair) => !uncoversBlock(state, block, target, pair),
+    );
     // A stray backtick run that touches the target would join the new marker; escaped, it stays
     // text (`` \```e`` ``). Backticks inside the target become code text, where a backslash is
     // literal.
@@ -411,7 +487,7 @@ export const planWrap = (
     for (const run of inside.matchAll(/`+/g)) {
         if (!merged.has(target.from + run.index)) taken.add(run[0].length);
     }
-    for (const run of strayBackticks(state, tree, block)) {
+    for (const run of shortest ? [] : strayBackticks(state, tree, block)) {
         if (run.from >= target.from && run.from < target.to) continue;
         if (!escaped.has(run.from)) taken.add(run.to - run.from);
     }

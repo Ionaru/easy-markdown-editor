@@ -213,15 +213,37 @@ const planRanges = (
         const key = step.part.block?.from ?? -1;
         if (!step.remove) addsIn.set(key, (addsIn.get(key) ?? 0) + 1);
     }
+    // A part that gets no pair (R4f) changes nothing, so it joins no group: it doesn't keep
+    // another range's pair from coming off. With many new pairs in a block, only the targets
+    // that touch a pair coming off are planned to find out.
+    const removals = plans.flat().flatMap(({ part, remove }) => {
+        if (!remove) return [];
+        return [{ key: part.block?.from ?? -1, from: remove.open.from, to: remove.close.to }];
+    });
+    const getsNothing = (step: Step): boolean => {
+        const block = step.part.block;
+        const target = step.target;
+        if (step.remove || !block || !target) return false;
+        if (
+            (addsIn.get(block.from) ?? 0) > SOLO_CHECKS &&
+            !removals.some((span) => span.key === block.from && gap(span, target) === 0)
+        ) {
+            return false;
+        }
+        const wrap = solo.wrapOf(block, target);
+        if (wrap.unread) return true;
+        return wrap.from === wrap.to && !emptyPairReads(state, wrap.from, wrap.marker);
+    };
     const spans = plans.flatMap((steps, index) =>
-        steps.map((step) => {
+        steps.flatMap((step) => {
+            if (getsNothing(step)) return [];
             const block = step.part.block;
             const span = step.remove
                 ? { from: step.remove.open.from, to: step.remove.close.to }
                 : block && step.target && (addsIn.get(block.from) ?? 0) <= SOLO_CHECKS
                   ? wrapSpan(solo.wrapOf(block, step.target))
                   : (step.target ?? step.part);
-            return { index, key: step.part.block?.from ?? -1, ...span };
+            return [{ index, key: step.part.block?.from ?? -1, ...span }];
         }),
     );
     spans.sort((a, b) => a.key - b.key || a.from - b.from);
@@ -287,17 +309,29 @@ const planChanges = (
     characters: string,
     solo: SoloWraps,
 ): Planned => {
+    // The number of new pairs per block, by the block's start.
+    const addsIn = new Map<number, number>();
+    for (const step of steps) {
+        if (step.remove || step.keep) continue;
+        const key = step.part.block?.from ?? -1;
+        addsIn.set(key, (addsIn.get(key) ?? 0) + 1);
+    }
     let adds = steps
         .filter((step) => !step.remove && !step.keep)
         .map((step) => ({
             steps: [step],
             target: step.target ?? findTarget(state, tree, step.part),
         }))
-        // No pair rather than an empty one that never reads (R4f).
-        .filter(
-            ({ target }) =>
-                target.from < target.to || emptyPairReads(state, target.from, characters),
-        );
+        // No pair rather than one that never reads (R4f): an empty one, or one no wrap of the
+        // target lets parse. Dropped first, so they never join another range's target.
+        .filter(({ steps: [step], target }) => {
+            const block = step?.part.block ?? null;
+            if (target.from === target.to) {
+                return emptyPairReads(state, target.from, characters);
+            }
+            const many = (addsIn.get(block?.from ?? -1) ?? 0) > SOLO_CHECKS;
+            return !block || many || !solo.wrapOf(block, target).unread;
+        });
     // Every round that goes on joins two targets or more, so the rounds end with every new pair
     // checked; should they not, the last round joins each block's targets into one.
     const rounds = adds.length;
@@ -389,7 +423,14 @@ const planChanges = (
             target: wraps[index] ?? add.target,
         }));
         const merged = joinTargets(spans);
-        if (!joined && merged.length === spans.length) break;
+        if (!joined && merged.length === spans.length) {
+            // A range's own target that no pair can wrap so that it parses stays as it is (R4f).
+            for (const add of adds) {
+                const [step] = add.steps;
+                if (add.steps.length === 1 && step?.add?.unread) step.add = null;
+            }
+            break;
+        }
         if (!joined) {
             // Pairs that overlap get one pair around their union, taken as one selection's
             // target (rule 6).
@@ -730,8 +771,9 @@ const plannedRange = (
     map: PositionMap,
     characters: string,
 ): SelectionRange => {
-    // Toggling off keeps a cursor where it was and a selection over the same text (R3a).
-    if (steps.every((step) => step.remove)) {
+    // Toggling off keeps a cursor where it was and a selection over the same text (R3a), and so
+    // does a part that gets no pair (R4f).
+    if (steps.every((step) => step.remove || (!step.add && !step.keep))) {
         return range.empty
             ? EditorSelection.cursor(map(range.head, -1))
             : EditorSelection.range(map(range.anchor, -1), map(range.head, -1));
