@@ -6,7 +6,7 @@
 
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import { language } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Line } from "@codemirror/state";
 
 import {
     contentLead,
@@ -820,6 +820,30 @@ const readsAfter = (text: string, span: SyntaxNode, from: number, to: number): b
     return from < to && span.from <= from && to <= span.to;
 };
 
+/** A table's delimiter row: dashes between pipes, at least one pipe. */
+const DELIMITER_ROW = /^(?=[^|]*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+
+/** A line's text without its quote markers and indentation. */
+const lineText = (line: Line): string => line.text.replace(/^(?:[ \t]*>)*[ \t]*/, "");
+
+/** The cells of a table row: its text between unescaped pipes, without an outer pipe at each end. */
+const cellCount = (text: string): number => {
+    let row = text.trim();
+    if (row.startsWith("|")) row = row.slice(1);
+    if (row.endsWith("|") && !/(^|[^\\])(\\\\)*\\\|$/.test(row)) row = row.slice(0, -1);
+    return row.split(/(?<!\\)\|/).length;
+};
+
+/**
+ * A line GFM reads as a table's delimiter row: dashes between pipes, under a line with as many
+ * cells (the header row).
+ */
+const isDelimiterRow = (state: EditorState, line: Line): boolean => {
+    const text = lineText(line);
+    if (!DELIMITER_ROW.test(text) || line.number === 1) return false;
+    return cellCount(lineText(state.doc.line(line.number - 1))) === cellCount(text);
+};
+
 /**
  * Parses a block's content once with every new pair in `wraps` (and any empty pair) in place, to
  * see which pairs hold: each must read as a span of the style that takes part of each of its
@@ -920,6 +944,19 @@ export const wrapsRender = (
         if (line.to >= block.to) break;
     }
     text += underlineAfter(state, block);
+    // A marker or escape in a line of a paragraph or heading that GFM reads as a table's header
+    // or delimiter row (rule 9, R2a: Lezer read the lines as text, a setext heading's, and splits
+    // the blocks around them anew once a row's cells change). A table cell is one line.
+    const oneLine = state.doc.lineAt(block.from).number === state.doc.lineAt(block.to).number;
+    const inTableRow = (position: number): boolean => {
+        if (oneLine) return false;
+        const line = state.doc.lineAt(position);
+        if (isDelimiterRow(state, line)) return true;
+        return (
+            line.number < state.doc.lines && isDelimiterRow(state, state.doc.line(line.number + 1))
+        );
+    };
+    const allowed = wraps.map((wrap) => ![wrap.from, wrap.to, ...wrap.escapes].some(inTableRow));
     if (!isMarkdownMarker(characters)) {
         const literal: Span[] = [];
         markdownLanguage.parser.parse(text).iterate({
@@ -932,7 +969,10 @@ export const wrapsRender = (
         const pairs = markerTextPairs(text, literal, characters);
         return wraps.map((wrap, index) => {
             const close = (closes[index] ?? 0) - wrap.marker.length;
-            return pairs.some((pair) => pair[0] === opens[index] && pair[1] === close);
+            return (
+                !!allowed[index] &&
+                pairs.some((pair) => pair[0] === opens[index] && pair[1] === close)
+            );
         });
     }
     const style = styleOf(characters);
@@ -963,5 +1003,5 @@ export const wrapsRender = (
             }
         },
     });
-    return found;
+    return found.map((holds, index) => holds && !!allowed[index]);
 };

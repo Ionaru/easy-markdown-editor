@@ -4807,3 +4807,85 @@ describe("pairs that never render", () => {
         },
     );
 });
+
+describe("table header rows", () => {
+    it.each<[string, string, [number, number], string]>([
+        [
+            "the delimiter row of a table that a setext line follows",
+            "| a | b |\n|---|---|\n| 1 | 2 |\n===",
+            [10, 19],
+            "~~",
+        ],
+        [
+            "the whole of a table that a setext line follows",
+            "| a | b |\n|---|---|\n| 1 | 2 |\n===",
+            [0, 29],
+            "**",
+        ],
+        [
+            "a header cell of a table that a setext line follows",
+            "| a | b |\n|---|---|\n| 1 | 2 |\n===",
+            [6, 7],
+            "*",
+        ],
+        [
+            "a delimiter row with a wider table around it",
+            "2~x\n| )` | a |  |\n|---|---|---|\n| http://x.y | :<!-- c -->http://x.yx |   |\n|  '&amp; | \\~.2( | <b><!-- c -->( \n ''2'\n&amp;a\n===",
+            [26, 34],
+            "~",
+        ],
+        [
+            "a delimiter row that needs escapes in the header row above it",
+            "| <http://x.y>:___ |  _*= | http://x.y *! \n|---|---|---|\n*<!-- c -->``<http://x.y>-``\n===",
+            [74, 76],
+            "_",
+        ],
+    ])("must insert nothing into %s", (_name, document, [anchor, head], style) => {
+        expect.assertions(4);
+
+        const editor = getEditor(document, { anchor, head });
+        expect(checkBlock(editor, style)).toBeNull();
+
+        toggleBlock(editor, style);
+        expect(editor.state.doc.toString()).toBe(document);
+        expect(editor.state.selection.main.from).toBe(anchor);
+        expect(editor.state.selection.main.to).toBe(head);
+    });
+
+    it.each<[string, string, [number, number], string, string, [number, number]]>([
+        [
+            "a cell of a real table",
+            "| a | b |\n|---|---|\n| 1 | 2 |",
+            [2, 3],
+            "**",
+            "| **a** | b |\n|---|---|\n| 1 | 2 |",
+            [2, 7],
+        ],
+        [
+            "a body row of a table that a setext line follows",
+            "| a | b |\n|---|---|\n| 1 | 2 |\n===",
+            [22, 23],
+            "*",
+            "| a | b |\n|---|---|\n| *1* | 2 |\n===",
+            [22, 25],
+        ],
+        ["a setext heading's text", "a\n---", [0, 1], "**", "**a**\n---", [0, 5]],
+    ])(
+        "must still style %s and take it off again",
+        (_name, document, [anchor, head], style, expectedDocument, [expectedFrom, expectedTo]) => {
+            expect.assertions(6);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.main.from).toBe(expectedFrom);
+            expect(editor.state.selection.main.to).toBe(expectedTo);
+            expect(checkBlock(editor, style)).not.toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+        },
+    );
+});
