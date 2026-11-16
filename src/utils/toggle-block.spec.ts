@@ -3389,3 +3389,77 @@ describe("bounded parses for the pressed state", () => {
         },
     );
 });
+
+describe("empty pairs after bare block markers", () => {
+    it.each<[string, string, number, string, string, number]>([
+        ["a bare heading marker", "#", 1, "**", "#****", 3],
+        ["a bare level two heading marker", "##", 2, "**", "##****", 4],
+        ["a heading marker in a quote", "> #", 3, "~~", "> #~~~~", 5],
+        ["a heading marker in a list item", "- #", 3, "**", "- #****", 5],
+        ["a bare star bullet with strikethrough", "* a\n*", 5, "~~", "* a\n*~~~~", 7],
+        ["a bare star bullet with underscore", "* a\n*", 5, "_", "* a\n*__", 6],
+        ["a bare star bullet with code", "* a\n*", 5, "`", "* a\n*``", 6],
+        ["a lone backslash token", "a \\ c", 2, "**", "a ****\\ c", 4],
+        ["a lone backslash line", "a\n\\\nb", 2, "**", "a\n****\\\nb", 4],
+        ["a bare ordered marker", "1.", 2, "**", "1.****", 4],
+        ["a bare dash bullet on a second line", "- a\n-", 5, "**", "- a\n-****", 7],
+        ["tildes inside a run of stars", "x ******** y", 6, "~~", "x ****~~~~**** y", 8],
+    ])(
+        "must read the empty pair as active and restore it with %s",
+        (_name, document, cursor, style, expectedDocument, expectedCursor) => {
+            expect.assertions(7);
+
+            const editor = getEditor(document, { anchor: cursor });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.main.anchor).toBe(expectedCursor);
+            expect(editor.state.selection.main.head).toBe(expectedCursor);
+            expect(checkBlock(editor, style)).not.toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+            expect(editor.state.selection.main.anchor).toBe(cursor);
+        },
+    );
+
+    it.each<[string, string, number, string, { from: number; to: number }, string, number]>([
+        ["a pair after a bare heading marker", "#****", 3, "**", { from: 1, to: 5 }, "#", 1],
+        ["a pair before a lone backslash", "a ****\\ c", 4, "**", { from: 2, to: 6 }, "a \\ c", 2],
+    ])(
+        "must read %s as active and remove it",
+        (_name, document, cursor, style, expectedMatch, expectedDocument, expectedCursor) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor: cursor });
+            const result = checkBlock(editor, style);
+            expect(result && { from: result.from, to: result.to }).toEqual(expectedMatch);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.main.anchor).toBe(expectedCursor);
+            expect(editor.state.selection.main.head).toBe(expectedCursor);
+            expect(checkBlock(editor, style)).toBeNull();
+        },
+    );
+
+    it.each<[string, string, number, string]>([
+        ["bold after a bare star bullet", "* a\n*", 5, "**"],
+        ["bold on a lone star", "*", 1, "**"],
+        ["italic in a run of stars", "x ******** y", 6, "*"],
+        ["bold in a run of stars", "x ******** y", 6, "**"],
+        ["strikethrough in a run of tildes", "~~~~~~", 3, "~~"],
+        ["italic on a thematic break between paragraphs", "**a**\n\n***\n\n_b_", 9, "*"],
+    ])("must insert nothing and keep the cursor for %s", (_name, document, cursor, style) => {
+        expect.assertions(4);
+
+        const editor = getEditor(document, { anchor: cursor });
+        expect(checkBlock(editor, style)).toBeNull();
+
+        toggleBlock(editor, style);
+        expect(editor.state.doc.toString()).toBe(document);
+        expect(editor.state.selection.main.anchor).toBe(cursor);
+        expect(editor.state.selection.main.head).toBe(cursor);
+    });
+});

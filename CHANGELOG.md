@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons joining their change with the typing just before or after it in the undo history: typing `hello` and clicking Bold within half a second, then pressing Undo, removed the word as well as the bold. Each click is now its own undo step.
 - Toolbar style buttons turning a selection made from right to left into a forward one: after Bold on `two` selected backwards in `one two three`, extending the selection with Shift and an arrow key moved its other end. A selection now keeps its direction.
 - Toolbar style buttons slowing down typing in large documents: before the background parse reached the cursor, every keystroke in a 3 MB document spent about 700 ms reading the buttons' state, and with the cursor in a bold marker of a long paragraph each button parsed the whole paragraph again. The state is now read from a short parse around the cursor.
+- Toolbar style buttons not reading their own empty pair after a bare block marker or in a run of markers, so a second click added more markup: Bold after a bare `#` gave `#****`, then `**#\*\*\*\***`, and Italic in the middle of `********` gave ten stars, which never render. The empty pair after `#`, a bare bullet or before a lone backslash now reads and a second click removes it; where a pair could never render, such as inside a long run of stars, nothing is inserted.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

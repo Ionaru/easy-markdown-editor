@@ -12,6 +12,8 @@ import { EditorView } from "@codemirror/view";
 import {
     contentAround,
     eachPart,
+    isBlockPrefix,
+    isStarRule,
     lineContentStart,
     type Part,
     readingTreeFor,
@@ -256,7 +258,12 @@ const planChanges = (
         .map((step) => ({
             steps: [step],
             target: step.target ?? findTarget(state, tree, step.part),
-        }));
+        }))
+        // No pair rather than an empty one that never reads (R4f).
+        .filter(
+            ({ target }) =>
+                target.from < target.to || emptyPairReads(state, target.from, characters),
+        );
     for (let round = 0; round < 4; round++) {
         adds = joinTargets(adds);
         // Outside a block, a target keeps its text as it is.
@@ -363,6 +370,25 @@ const planChanges = (
         }
     }
     return [...specs.values(), ...inserts];
+};
+
+/**
+ * Whether the toolbar's empty pair at a point reads as one (R4f). New star or underscore markers
+ * that join a mirrored run of their character must leave a group of at most three, and tildes one
+ * of two: a cursor in the middle of `********` gets no italic pair, since 5 + 5 stars never read.
+ * Stars after a bare bullet's star must not make the line a thematic break (`*` + `**` gives
+ * `*****`), which reads as one (R3i).
+ */
+const emptyPairReads = (state: EditorState, at: number, characters: string): boolean => {
+    const char = characters[0] ?? "";
+    if (!/^[*_~]$/.test(char) || !isMarkdownMarker(characters)) return true;
+    let run = 0;
+    while (charAt(state, at - run - 1) === char && charAt(state, at + run) === char) run++;
+    const line = state.doc.lineAt(at);
+    const text =
+        state.sliceDoc(line.from, at) + characters + characters + state.sliceDoc(at, line.to);
+    if (charAt(state, at - run - 1) === "*" && isStarRule(text)) return false;
+    return run + characters.length <= (char === "~" ? 2 : 3);
 };
 
 /** The indexes of the adds per block, by the block's start (-1 for none). */
@@ -628,7 +654,9 @@ const findEmptyPair = (
     if (size === 0) return null;
     const outsideBefore = charAt(state, cursor - size - 1);
     const outsideAfter = charAt(state, cursor + size);
-    if (isMarkerCharacter(outsideBefore) || isMarkerCharacter(outsideAfter)) return null;
+    if (isMarkerCharacter(outsideAfter)) return null;
+    // Only a bare bullet's star may touch the run (`* a\n*****`, R4e).
+    if (isMarkerCharacter(outsideBefore) && !atContentEdge(state, cursor - size, -1)) return null;
     if (!isMirrored(charBefore(state, cursor - size), charAfter(state, cursor + size))) {
         if (!atContentEdge(state, cursor - size, -1) || !atContentEdge(state, cursor + size, 1)) {
             return null;
@@ -667,15 +695,16 @@ const inLiteral = (tree: Tree, position: number): boolean => {
 
 /**
  * A side of an empty pair that ends its block's content: whitespace or the line's edge, a table
- * pipe, or (before it) nothing but block markers on the line (`>**|**`, `-**|**`). The toolbar's
- * pair there reads as one (R3h), though the characters around it don't mirror.
+ * pipe, (before it) nothing but block markers on the line (`>**|**`, `#**|**`, R4e), or (after it)
+ * a lone backslash (`a **|**\ c`, where the toolbar puts a pair at a backslash token, R4f). The
+ * toolbar's pair there reads as one (R3h), though the characters around it don't mirror.
  */
 const atContentEdge = (state: EditorState, position: number, side: -1 | 1): boolean => {
     const char = side < 0 ? charBefore(state, position) : charAfter(state, position);
     if (isSpace(char) || char === "|") return true;
-    if (side > 0) return false;
+    if (side > 0) return char === "\\" && isSpace(charAfter(state, position + 1));
     const line = state.doc.lineAt(position);
-    return /^(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)]))*[ \t]*$/.test(state.sliceDoc(line.from, position));
+    return isBlockPrefix(state.sliceDoc(line.from, position));
 };
 
 /** An empty pair of configured marker text around the cursor (`==|==`). */

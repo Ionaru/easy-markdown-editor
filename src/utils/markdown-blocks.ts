@@ -117,6 +117,20 @@ export const lineContentStart = (block: Span, line: Line): number => {
     return line.from + (/^(?:[ \t]*>)*[ \t]*/.exec(line.text)?.[0].length ?? 0);
 };
 
+/**
+ * Text that holds only block markers: quote markers, list markers (each followed by whitespace,
+ * the last one maybe bare) and a heading's `#`s last. The toolbar's empty pair right after it
+ * reads as one (R3h, R4e: `#**|**`, and `***|**` after a bare bullet).
+ */
+export const isBlockPrefix = (text: string): boolean =>
+    /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)))*(?:[ \t]*#{1,6}(?=[ \t]|$))?[ \t]*$/.test(
+        text,
+    );
+
+/** A line that is a thematic break of stars, maybe in a quote or list item (`* ***`, `> *****`). */
+export const isStarRule = (text: string): boolean =>
+    /^(?:[ \t]*(?:>|(?:[-+]|\d{1,9}[.)])(?=[ \t]|$)))*[ \t]*(?:\*[ \t]*){3,}$/.test(text);
+
 const inPrefix = (state: EditorState, block: Span, position: number): boolean =>
     position < lineContentStart(block, state.doc.lineAt(position));
 
@@ -300,12 +314,11 @@ const isPairLine = (state: EditorState, line: Line, cursor: number, characters: 
         char !== undefined && (isMarkerCharacter(char) || characters.includes(char));
     let size = 0;
     while (own(text[at - size - 1]) && text[at - size - 1] === text[at + size]) size++;
-    if (size === 0 || own(text[at - size - 1])) return false;
-    const before = text.slice(0, at - size);
-    return (
-        /^(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)]))*[ \t]*$/.test(before) &&
-        text.slice(at + size).trim() === ""
-    );
+    if (size === 0) return false;
+    // A bare bullet's star may touch the pair (`*~~~~` from `*`, R4e), but a thematic break stays
+    // one (R3i: `**|*`); the prefix rules out other marker characters.
+    if (own(text[at - size - 1]) && isStarRule(text)) return false;
+    return isBlockPrefix(text.slice(0, at - size)) && text.slice(at + size).trim() === "";
 };
 
 /**
