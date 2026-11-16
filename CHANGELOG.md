@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar showing the wrong state for an empty bold or strikethrough pair, such as the `****` left by clicking Bold with nothing selected: Italic showed as active instead of Bold ([#646]). Clicking the button again now removes the empty pair instead of adding another one.
 - Toolbar style buttons wrapping an empty pair of another style instead of nesting inside it, such as clicking Italic in the `****` left by Bold, which selected the markers so typing replaced them ([#653]). The new pair is now inserted at the cursor, and the cursor stays between its markers.
 - Toolbar Italic button reading as inactive inside bold text when anything sits between the markers, such as on `x` in `**a *x* b**`, so clicking it turned the italic word bold instead of removing the italic ([#654]). Italic now reads as active there and clicking it removes only the italic pair. The same applies to `_` inside `__`, and to the empty italic pair left by clicking Bold, Strikethrough and Italic on an empty document (`**~~**~~**`).
+- Toolbar style buttons applying the first cursor's change at every cursor when several cursors or selections are active: with cursors in `a` and `b` of `a b`, Bold gave `**a****a** b`. Each cursor and selection is now styled on its own.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

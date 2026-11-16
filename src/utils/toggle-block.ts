@@ -1,4 +1,4 @@
-import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState, type SelectionRange } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import escapeStringRegexp from "escape-string-regexp";
 
@@ -12,40 +12,39 @@ export interface BlockMatch {
  * Checks whether the selection matches a formatted block of text.
  */
 export const checkBlock = (editor: EditorView, characters: string): BlockMatch | null =>
-    findBlock(editor.state, characters, false);
+    findBlock(editor.state, editor.state.selection.main, characters, false);
 
 /**
- * Toggles a block of text to be formatted.
+ * Toggles a block of text to be formatted. Every selection range is toggled on its own.
  */
 export const toggleBlock = (editor: EditorView, characters: string) => {
     const { state } = editor;
-    const match = findBlock(state, characters, false);
     const offset = characters.length * 2;
 
     editor.dispatch(
-        state.changeByRange(() => {
+        state.changeByRange((range) => {
+            const match = findBlock(state, range, characters, false);
             if (match) {
                 return {
                     changes: [{ from: match.from, insert: match.content, to: match.to }],
                     range: EditorSelection.range(match.from, match.to - offset),
                 };
             }
-            if (isInsideEmptyPair(state)) {
-                const cursor = state.selection.main.from;
+            if (isInsideEmptyPair(state, range)) {
+                const cursor = range.from;
                 return {
                     changes: [{ from: cursor, insert: characters + characters }],
                     range: EditorSelection.cursor(cursor + characters.length),
                 };
             }
-            const { from, to } = expandSelection(state, characters, true);
+            const { from, to } = expandSelection(state, range, characters, true);
             const text = state.sliceDoc(from, to);
-            const range =
-                from === to
-                    ? EditorSelection.cursor(from + characters.length)
-                    : EditorSelection.range(from, to + offset);
             return {
                 changes: [{ from, insert: `${characters}${text}${characters}`, to }],
-                range,
+                range:
+                    from === to
+                        ? EditorSelection.cursor(from + characters.length)
+                        : EditorSelection.range(from, to + offset),
             };
         }),
     );
@@ -55,10 +54,11 @@ export const toggleBlock = (editor: EditorView, characters: string) => {
 
 const matchWindow = (
     state: EditorState,
+    range: SelectionRange,
     characters: string,
     minimal: boolean,
 ): BlockMatch | null => {
-    const { from, to } = expandSelection(state, characters, minimal);
+    const { from, to } = expandSelection(state, range, characters, minimal);
     const escaped = escapeStringRegexp(characters);
     const match = new RegExp(`^${escaped}(.*)${escaped}$`, "s").exec(state.sliceDoc(from, to));
     if (!match) return null;
@@ -71,8 +71,12 @@ const isWordCharacter = (char: string): boolean => /[\p{L}\p{N}]/u.test(char);
  * Detects an empty pair of delimiters with the cursor exactly in the middle. The expansion in
  * `expandSelection` needs content between the delimiters, so it can't settle on an empty pair.
  */
-const findEmptyPair = (state: EditorState, characters: string): BlockMatch | null => {
-    const { from: cursor, to } = state.selection.main;
+const findEmptyPair = (
+    state: EditorState,
+    range: SelectionRange,
+    characters: string,
+): BlockMatch | null => {
+    const { from: cursor, to } = range;
     if (cursor !== to) return null;
 
     const start = cursor - characters.length;
@@ -90,8 +94,8 @@ const findEmptyPair = (state: EditorState, characters: string): BlockMatch | nul
  * Detects a collapsed cursor in the middle of a mirrored run of punctuation (`**|**`, `"|"`) that no
  * letter or digit touches. There is no word to wrap there, so a new pair belongs at the cursor.
  */
-const isInsideEmptyPair = (state: EditorState): boolean => {
-    const { from: cursor, to } = state.selection.main;
+const isInsideEmptyPair = (state: EditorState, range: SelectionRange): boolean => {
+    const { from: cursor, to } = range;
     if (cursor !== to) return false;
 
     const length = state.doc.length;
@@ -116,9 +120,14 @@ const isInsideEmptyPair = (state: EditorState): boolean => {
  * where the single-character match is usually just the inner half of each doubled marker. A
  * tripled pair (`***foo***`) holds both styles, so it doesn't count.
  */
-const isInsideDoubledPair = (state: EditorState, character: string, minimal: boolean): boolean =>
-    findBlock(state, character.repeat(2), minimal) !== null &&
-    findBlock(state, character.repeat(3), minimal) === null;
+const isInsideDoubledPair = (
+    state: EditorState,
+    range: SelectionRange,
+    character: string,
+    minimal: boolean,
+): boolean =>
+    findBlock(state, range, character.repeat(2), minimal) !== null &&
+    findBlock(state, range, character.repeat(3), minimal) === null;
 
 /**
  * Decides whether a match inside a doubled pair is a real pair of its own instead of half of the
@@ -146,9 +155,14 @@ const isStandalonePair = (
     return !touchesMarker(match.from) && !touchesMarker(match.to - 1);
 };
 
-const findBlock = (state: EditorState, characters: string, minimal: boolean): BlockMatch | null => {
-    const expanded = matchWindow(state, characters, minimal);
-    const emptyPair = findEmptyPair(state, characters);
+const findBlock = (
+    state: EditorState,
+    range: SelectionRange,
+    characters: string,
+    minimal: boolean,
+): BlockMatch | null => {
+    const expanded = matchWindow(state, range, characters, minimal);
+    const emptyPair = findEmptyPair(state, range, characters);
     const candidates =
         expanded && expanded.content !== ""
             ? [
@@ -164,7 +178,7 @@ const findBlock = (state: EditorState, characters: string, minimal: boolean): Bl
             candidate.match !== null,
     );
     if (present.length === 0) return null;
-    if (characters.length !== 1 || !isInsideDoubledPair(state, characters, minimal)) {
+    if (characters.length !== 1 || !isInsideDoubledPair(state, range, characters, minimal)) {
         return present[0]?.match ?? null;
     }
 
@@ -179,10 +193,11 @@ const isBoundary = (char: string, minimal: boolean): boolean =>
 
 const expandSelection = (
     state: EditorState,
+    range: SelectionRange,
     characters: string,
     minimal: boolean,
 ): { from: number; to: number } => {
-    let { from, to } = state.selection.main;
+    let { from, to } = range;
 
     while (from >= 0) {
         const newText = state.sliceDoc(from, to);

@@ -1,5 +1,5 @@
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 // eslint-disable-next-line @typescript-eslint/no-shadow
 import { describe, expect, it } from "vite-plus/test";
@@ -16,6 +16,23 @@ const getEditor = (document: string, selection?: { anchor: number; head?: number
                 }),
             ],
             selection,
+        }),
+    });
+
+const getMultiEditor = (document: string, ranges: [number, number][], main = 0) =>
+    new EditorView({
+        state: EditorState.create({
+            doc: document,
+            selection: EditorSelection.create(
+                ranges.map(([from, to]) => EditorSelection.range(from, to)),
+                main,
+            ),
+            extensions: [
+                markdown({
+                    base: markdownLanguage,
+                }),
+                EditorState.allowMultipleSelections.of(true),
+            ],
         }),
     });
 
@@ -848,6 +865,157 @@ describe("a single-character style inside a doubled pair", () => {
 
             const editor = getEditor(document, { anchor });
             expect(checkBlock(editor, characters)).toEqual(expected);
+        },
+    );
+});
+
+describe("multiple selection ranges", () => {
+    it.each<
+        [string, string, [number, number][], number, string, BlockMatch | null, string, number[][]]
+    >([
+        [
+            "two cursors, bold",
+            "a b",
+            [
+                [0, 0],
+                [2, 2],
+            ],
+            0,
+            "**",
+            null,
+            "**a** **b**",
+            [
+                [0, 5],
+                [6, 11],
+            ],
+        ],
+        [
+            "two selections, strikethrough",
+            "foo bar",
+            [
+                [0, 3],
+                [4, 7],
+            ],
+            0,
+            "~~",
+            null,
+            "~~foo~~ ~~bar~~",
+            [
+                [0, 7],
+                [8, 15],
+            ],
+        ],
+        [
+            "two italic words, both off",
+            "*a* *b*",
+            [
+                [1, 1],
+                [5, 5],
+            ],
+            0,
+            "*",
+            { from: 0, to: 3, content: "a" },
+            "a b",
+            [
+                [0, 1],
+                [2, 3],
+            ],
+        ],
+        [
+            "first range toggles off, second on",
+            "**a** b",
+            [
+                [3, 3],
+                [6, 6],
+            ],
+            0,
+            "**",
+            { from: 0, to: 5, content: "a" },
+            "a **b**",
+            [
+                [0, 1],
+                [2, 7],
+            ],
+        ],
+        [
+            "two cursors, code",
+            "x y",
+            [
+                [0, 0],
+                [2, 2],
+            ],
+            0,
+            "`",
+            null,
+            "`x` `y`",
+            [
+                [0, 3],
+                [4, 7],
+            ],
+        ],
+        [
+            "cursors on two lines",
+            "hello world\nfoo bar",
+            [
+                [8, 8],
+                [17, 17],
+            ],
+            0,
+            "*",
+            null,
+            "hello *world*\nfoo *bar*",
+            [
+                [6, 13],
+                [18, 23],
+            ],
+        ],
+        [
+            "main range is the second one",
+            "*a* b",
+            [
+                [1, 1],
+                [5, 5],
+            ],
+            1,
+            "*",
+            null,
+            "a *b*",
+            [
+                [0, 1],
+                [2, 5],
+            ],
+        ],
+    ])(
+        "must toggle every range on its own (%s)",
+        (_name, document, ranges, main, style, expectedCheck, expectedDoc, expectedRanges) => {
+            expect.assertions(3);
+
+            const editor = getMultiEditor(document, ranges, main);
+            expect(checkBlock(editor, style)).toEqual(expectedCheck);
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
+                expectedRanges,
+            );
+        },
+    );
+
+    it.each<[string, string, number, BlockMatch | null, string, number, number]>([
+        ["cursor after a word", "a b", 1, null, "*a* b", 0, 3],
+        ["cursor in italic", "*a*", 1, { from: 0, to: 3, content: "a" }, "a", 0, 1],
+        ["cursor inside an empty bold pair", "****", 2, null, "******", 3, 3],
+        ["cursor after trailing space", "hello ", 6, null, "hello **", 7, 7],
+    ])(
+        "must not change a single range (%s)",
+        (_name, document, anchor, expectedCheck, expectedDoc, from, to) => {
+            expect.assertions(4);
+
+            const editor = getEditor(document, { anchor });
+            expect(checkBlock(editor, "*")).toEqual(expectedCheck);
+            toggleBlock(editor, "*");
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.main.from).toBe(from);
+            expect(editor.state.selection.main.to).toBe(to);
         },
     );
 });
