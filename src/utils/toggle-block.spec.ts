@@ -4443,3 +4443,90 @@ describe("configured marker escapes", () => {
         },
     );
 });
+
+describe("pairs that share a marker character", () => {
+    it.each<[string, string, [number, number], string, string, [number, number], string]>([
+        [
+            "a cursor after a token of marker characters",
+            "about ~*",
+            [8, 8],
+            "**",
+            "about **~\\***",
+            [6, 13],
+            "about ~\\*",
+        ],
+        [
+            "a selected token of marker characters",
+            "see ~*",
+            [4, 6],
+            "**",
+            "see **~\\***",
+            [4, 11],
+            "see ~\\*",
+        ],
+        ["a token inside brackets", "(~*)", [1, 3], "**", "(**~\\***)", [1, 8], "(~\\*)"],
+        ["an underscore token", "path ~_", [5, 7], "__", "path __~\\___", [5, 12], "path ~\\_"],
+        [
+            "a code span followed by a star",
+            "a `*`*",
+            [2, 6],
+            "**",
+            "a **`*`\\***",
+            [2, 11],
+            "a `*`\\*",
+        ],
+        ["a loose underscore before a backtick", "_`", [0, 2], "__", "__\\_`__", [0, 7], "\\_`"],
+        [
+            "a shared star that still reads is joined",
+            "*a**b*",
+            [0, 0],
+            "**",
+            "***a\\*\\*b***",
+            [0, 12],
+            "*a\\*\\*b*",
+        ],
+        [
+            "a trailing star after a word",
+            "see note*",
+            [9, 9],
+            "**",
+            "see **note***",
+            [4, 13],
+            "see note*",
+        ],
+        [
+            "a trailing underscore on a word",
+            "snake_",
+            [0, 6],
+            "__",
+            "__snake___",
+            [0, 10],
+            "snake_",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            expectedDocument,
+            expectedRange,
+            expectedAgain,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            const { from, to } = editor.state.selection.main;
+            expect([from, to]).toEqual(expectedRange);
+            expect(checkBlock(editor, style)).not.toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
+        },
+    );
+});

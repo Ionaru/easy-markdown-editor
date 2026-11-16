@@ -332,8 +332,9 @@ export const wrapTarget = (
  * marker as its partner (R3f: `2\**3*`). Code takes a run of backticks that no stray run in the
  * block and no run in the target can close (R3g), with a space inside when the code starts or
  * ends with a backtick; with `escape`, a stray run touching the target gets backslashes instead
- * (`` `e`\` ``). Markers the parser doesn't know merge their text pairs inside the target and,
- * with `escape`, escape the characters of their text that no pair owns in or touching it.
+ * (`` `e`\` ``); with `shortest`, only the runs in the target count. Markers the parser doesn't
+ * know merge their text pairs inside the target and, with `escape`, escape the characters of
+ * their text that no pair owns in or touching it.
  */
 export const planWrap = (
     state: EditorState,
@@ -723,13 +724,26 @@ const widenOverBrackets = (state: EditorState, tree: Tree, block: Span, target: 
 };
 
 /**
+ * Whether a span that shares a marker with a run next to it reads active at the toggled
+ * selection, `from`..`to` with the new markers: the selection, as it is or moved past the marker
+ * characters at its edges, must lie inside it (rule 1). `~*` + `**` gives `**~***`, whose bold
+ * leaves the old star out.
+ */
+const readsAfter = (text: string, span: SyntaxNode, from: number, to: number): boolean => {
+    if (span.from <= from && to <= span.to) return true;
+    while (from < to && isMarkerCharacter(text.charAt(from))) from++;
+    while (to > from && isMarkerCharacter(text.charAt(to - 1))) to--;
+    return from < to && span.from <= from && to <= span.to;
+};
+
+/**
  * Parses a block's content once with every new pair in `wraps` (and any empty pair) in place, to
  * see which pairs hold: each must read as a span of the style that takes part of each of its
- * markers (`*` + `**~b~**` reads as `*(**~b~**)*`), or with `exact`, whose markers are exactly
- * the new ones. Markers the parser doesn't know must pair by `markerTextPairs`. Text in `cuts`
- * (the markers other ranges remove) is left out. The content leaves out the prefixes of
- * continuation lines (quote markers, list indentation), which would otherwise read as code or
- * quotes on their own.
+ * markers (`*` + `**~b~**` reads as `*(**~b~**)*`) and reads active at the toggled selection, or
+ * with `exact`, whose markers are exactly the new ones. Markers the parser doesn't know must pair
+ * by `markerTextPairs`. Text in `cuts` (the markers other ranges remove) is left out. The
+ * content leaves out the prefixes of continuation lines (quote markers, list indentation), which
+ * would otherwise read as code or quotes on their own.
  */
 export const wrapsRender = (
     state: EditorState,
@@ -846,7 +860,9 @@ export const wrapsRender = (
                     last !== null &&
                     text.slice(open.from, open.to) === wrap.marker &&
                     text.slice(last.from, last.to) === wrap.marker &&
-                    (!exact || (open.from === start && last.to === close));
+                    (exact
+                        ? open.from === start && last.to === close
+                        : readsAfter(text, ref.node, start, close));
             }
         },
     });
