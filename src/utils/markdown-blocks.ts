@@ -105,6 +105,12 @@ const inlineContent = (state: EditorState, node: SyntaxNode): Span | null => {
     // Only spaces and tabs: a no-break space at the start keeps a line from reading as a block.
     while (from < to && /[ \t]/.test(charAt(state, from))) from++;
     while (to > from && /[ \t]/.test(charAt(state, to - 1))) to--;
+    // A task whose text starts on a later line (`- [ ] \n  a`) has its content start there, past
+    // the line break and that line's quote markers and indentation.
+    if (node.name === "Task" && from < to && charAt(state, from) === "\n") {
+        const next = state.doc.lineAt(from + 1);
+        from = Math.min(to, lineContentStart({ from: next.from - 1, to }, next));
+    }
     return { from, to };
 };
 
@@ -309,6 +315,9 @@ const cursorPart = (
         else if (block.to < line.from) underline ??= block;
         return true;
     });
+    // An empty last line that a code block runs into (a fence never closed): the walk above
+    // misses a block that ends right at the cursor.
+    if (!plain && line.from === line.to) plain = plainBlockAt(tree, position);
     const inside = segments.find((segment) => segment.from <= position && position <= segment.to);
     if (isPairLine(state, line, position, characters) && !isInsideFence(plain, line)) {
         // In the block it sits in, if any, so other ranges in that block group with it (R2o).
@@ -332,6 +341,14 @@ const cursorPart = (
     // Trailing whitespace belongs to the content; a heading's closing `#`s are block syntax.
     if (state.sliceDoc(before.to, line.to).trim() === "") return at(position, before.block);
     return at(before.content.from, before.block);
+};
+
+/** A block holding no styles that a position at the end of its last line lies in, if any. */
+const plainBlockAt = (tree: Tree, position: number): SyntaxNode | null => {
+    for (let node: SyntaxNode | null = tree.resolveInner(position, -1); node; node = node.parent) {
+        if (PLAIN_BLOCKS.has(node.name) && node.from < position && position <= node.to) return node;
+    }
+    return null;
 };
 
 /**
@@ -373,15 +390,17 @@ const cellPart = (state: EditorState, row: SyntaxNode, position: number): Part =
     for (const pipe of pipes) edges.push(pipe.from, pipe.to);
     edges.push(line.to);
     // The text before the first pipe is a cell unless the row starts with a pipe; the text after
-    // the last one unless the row starts with a pipe and that text is blank.
+    // the last one unless the row starts with a pipe and that text is blank (spaces and tabs: a
+    // no-break space is a cell's text), and another pipe comes before it (`|   ` is one empty
+    // cell).
     const leading = pipes[0]?.from === edges[0];
     const spans: Span[] = [];
     for (let index = 0; index + 1 < edges.length; index += 2) {
         const from = edges[index] ?? line.from;
         const to = edges[index + 1] ?? line.to;
         if (index === 0 && leading) continue;
-        if (index === edges.length - 2 && leading && state.sliceDoc(from, to).trim() === "")
-            continue;
+        const blank = /^[ \t]*$/.test(state.sliceDoc(from, to));
+        if (index === edges.length - 2 && leading && blank && pipes.length > 1) continue;
         spans.push({ from, to });
     }
     const cellOf = (span: Span) =>

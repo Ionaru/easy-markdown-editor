@@ -5315,3 +5315,131 @@ describe("empty code pairs and fences", () => {
         },
     );
 });
+
+describe("open fences, task text and empty cells", () => {
+    it.each<
+        [string, string, [number, number][], string, string, [number, number][], boolean, string]
+    >([
+        [
+            "a cursor on the empty last line of an unclosed backtick fence",
+            "```js\nlet a\n",
+            [[12, 12]],
+            "**",
+            "```js\nlet a\n",
+            [[12, 12]],
+            false,
+            "```js\nlet a\n",
+        ],
+        [
+            "a cursor on the empty last line of an unclosed bare fence",
+            "```\nx\n",
+            [[6, 6]],
+            "*",
+            "```\nx\n",
+            [[6, 6]],
+            false,
+            "```\nx\n",
+        ],
+        [
+            "a cursor in a task marker whose text starts on the next line",
+            "- [ ] \n  buy milk",
+            [[2, 2]],
+            "**",
+            "- [ ] \n  **buy** milk",
+            [[9, 16]],
+            true,
+            "- [ ] \n  buy milk",
+        ],
+        [
+            "a cursor at the start of a task whose text starts on the next line",
+            "- [ ] \n  ab cd",
+            [[0, 0]],
+            "**",
+            "- [ ] \n  **ab** cd",
+            [[9, 15]],
+            true,
+            "- [ ] \n  ab cd",
+        ],
+        [
+            "a task marker with trailing spaces and text on the next line",
+            "- [ ]   \n  2 \n",
+            [[4, 4]],
+            "_",
+            "- [ ]   \n  _2_ \n",
+            [[11, 14]],
+            true,
+            "- [ ]   \n  2 \n",
+        ],
+        [
+            "a cursor in a table row of one pipe and padding",
+            "| x |\n|---|\n|   \n| ( |",
+            [[12, 12]],
+            "__",
+            "| x |\n|---|\n|____   \n| ( |",
+            [[15, 15]],
+            true,
+            "| x |\n|---|\n|   \n| ( |",
+        ],
+        [
+            "a cursor on the line after a closed fence",
+            "```\nx\n```\n",
+            [[10, 10]],
+            "*",
+            "```\nx\n```\n**",
+            [[11, 11]],
+            true,
+            "```\nx\n```\n",
+        ],
+        [
+            "a cursor at the start of a task with text on its own line",
+            "- [ ] buy",
+            [[0, 0]],
+            "**",
+            "- [ ] **buy**",
+            [[6, 13]],
+            true,
+            "- [ ] buy",
+        ],
+        [
+            "a cursor in an empty table cell after other cells",
+            "| a | b |\n|---|---|\n| 1 |  |",
+            [[25, 25]],
+            "**",
+            "| a | b |\n|---|---|\n| 1 |****  |",
+            [[27, 27]],
+            true,
+            "| a | b |\n|---|---|\n| 1 |  |",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            ranges,
+            style,
+            expectedDoc,
+            expectedRanges,
+            expectedActive,
+            expectedAgain,
+        ) => {
+            expect.assertions(6);
+
+            const editor =
+                ranges.length === 1 && ranges[0]
+                    ? getEditor(document, { anchor: ranges[0][0], head: ranges[0][1] })
+                    : getMultiEditor(document, ranges);
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
+                expectedRanges,
+            );
+            expect(checkBlock(editor, style) !== null).toBe(expectedActive);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
+            expect(editor.state.selection.ranges.length).toBeGreaterThan(0);
+        },
+    );
+});
