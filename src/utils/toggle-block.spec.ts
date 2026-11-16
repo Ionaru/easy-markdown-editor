@@ -1,3 +1,4 @@
+import { history, redo, undo, undoDepth } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -2972,4 +2973,156 @@ describe("toggling off keeps the cursor", () => {
             expect(editor.state.selection.main.to).toBe(expectedTo);
         },
     );
+});
+
+describe("undo steps", () => {
+    type Step = {
+        action: string;
+        doc: string;
+        from: number;
+        to: number;
+        depth?: number;
+    };
+
+    const getHistoryEditor = (document: string, anchor: number, head = anchor) =>
+        new EditorView({
+            state: EditorState.create({
+                doc: document,
+                selection: { anchor, head },
+                extensions: [markdown({ base: markdownLanguage }), history()],
+            }),
+        });
+
+    const run = (editor: EditorView, action: string) => {
+        if (action === "undo") {
+            undo(editor);
+        } else if (action.startsWith("toggle ")) {
+            toggleBlock(editor, action.slice("toggle ".length));
+        } else {
+            for (const ch of action.slice("type ".length)) {
+                const { head } = editor.state.selection.main;
+                editor.dispatch({
+                    changes: { from: head, insert: ch },
+                    selection: { anchor: head + 1 },
+                    userEvent: "input.type",
+                });
+            }
+        }
+    };
+
+    it.each<[string, string, number, number, Step[]]>([
+        [
+            "typing, then bold",
+            "",
+            0,
+            0,
+            [
+                { action: "type hello", doc: "hello", from: 5, to: 5, depth: 1 },
+                { action: "toggle **", doc: "**hello**", from: 0, to: 9, depth: 2 },
+                { action: "undo", doc: "hello", from: 5, to: 5 },
+                { action: "undo", doc: "", from: 0, to: 0, depth: 0 },
+            ],
+        ],
+        [
+            "bold, then italic",
+            "make this stand out",
+            5,
+            9,
+            [
+                { action: "toggle **", doc: "make **this** stand out", from: 5, to: 13 },
+                {
+                    action: "toggle *",
+                    doc: "make ***this*** stand out",
+                    from: 5,
+                    to: 15,
+                    depth: 2,
+                },
+                { action: "undo", doc: "make **this** stand out", from: 5, to: 13 },
+                { action: "undo", doc: "make this stand out", from: 5, to: 9, depth: 0 },
+            ],
+        ],
+        [
+            "bold, then typing",
+            "a\n\nb",
+            2,
+            2,
+            [
+                { action: "toggle **", doc: "a\n****\nb", from: 4, to: 4 },
+                { action: "type hi", doc: "a\n**hi**\nb", from: 6, to: 6, depth: 2 },
+                { action: "undo", doc: "a\n****\nb", from: 4, to: 4 },
+                { action: "undo", doc: "a\n\nb", from: 2, to: 2, depth: 0 },
+            ],
+        ],
+        [
+            "typing a word, then italic at its end",
+            "hello",
+            5,
+            5,
+            [
+                { action: "type  x", doc: "hello x", from: 7, to: 7, depth: 1 },
+                { action: "toggle *", doc: "hello *x*", from: 6, to: 9, depth: 2 },
+                { action: "undo", doc: "hello x", from: 7, to: 7 },
+                { action: "undo", doc: "hello", from: 5, to: 5 },
+            ],
+        ],
+        [
+            "a toggle on its own",
+            "make this stand out",
+            5,
+            9,
+            [
+                {
+                    action: "toggle **",
+                    doc: "make **this** stand out",
+                    from: 5,
+                    to: 13,
+                    depth: 1,
+                },
+                { action: "undo", doc: "make this stand out", from: 5, to: 9, depth: 0 },
+            ],
+        ],
+        [
+            "typing joining typing",
+            "",
+            0,
+            0,
+            [
+                { action: "type ab", doc: "ab", from: 2, to: 2, depth: 1 },
+                { action: "undo", doc: "", from: 0, to: 0 },
+            ],
+        ],
+    ])("must make each toggle its own undo step (%s)", (_name, document, anchor, head, steps) => {
+        expect.assertions(steps.length * 3 + steps.filter((s) => s.depth !== undefined).length);
+
+        const editor = getHistoryEditor(document, anchor, head);
+        for (const step of steps) {
+            run(editor, step.action);
+            expect(editor.state.doc.toString()).toBe(step.doc);
+            expect(editor.state.selection.main.from).toBe(step.from);
+            expect(editor.state.selection.main.to).toBe(step.to);
+            if (step.depth !== undefined) {
+                expect(undoDepth(editor.state)).toBe(step.depth);
+            }
+        }
+    });
+
+    it("must give the toggled document back on redo", () => {
+        expect.assertions(1);
+
+        const editor = getHistoryEditor("make this stand out", 5, 9);
+        toggleBlock(editor, "**");
+        undo(editor);
+        redo(editor);
+        expect(editor.state.doc.toString()).toBe("make **this** stand out");
+    });
+
+    it("must toggle the same without the history extension", () => {
+        expect.assertions(3);
+
+        const editor = getEditor("one two three", { anchor: 4, head: 7 });
+        toggleBlock(editor, "**");
+        expect(editor.state.doc.toString()).toBe("one **two** three");
+        expect(editor.state.selection.main.from).toBe(4);
+        expect(editor.state.selection.main.to).toBe(11);
+    });
 });

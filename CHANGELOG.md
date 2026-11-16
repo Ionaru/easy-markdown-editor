@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons missing styles in large documents before the background parse reached the cursor: with many paragraphs above `**last**`, Bold showed as inactive there and clicking it added another pair at the end of the line. The blocks around the cursor are now parsed when needed, and toggling with hundreds of cursors is faster.
 - Toolbar style buttons with several cursors adding pairs whose markers ran into each other: with a cursor in `def` and the `-` selected in `**def() )-`, Italic gave `***def*() )*-*`, and clicking again left `*def() )*-`. Pairs that would interfere now join into one, so every cursor reads the style afterwards and a second click restores the text.
 - Toolbar style buttons selecting the text when a style was toggled off from a cursor, so the next keystroke replaced it: Bold with the cursor in `**hello**` left `hello` selected. The cursor now stays where it was in the text, and a selection keeps covering the same text.
+- Toolbar style buttons joining their change with the typing just before or after it in the undo history: typing `hello` and clicking Bold within half a second, then pressing Undo, removed the word as well as the bold. Each click is now its own undo step.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

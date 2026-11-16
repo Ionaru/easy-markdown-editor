@@ -1,3 +1,4 @@
+import { isolateHistory } from "@codemirror/commands";
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import {
     type ChangeSet,
@@ -95,7 +96,8 @@ export const toggleBlock = (editor: EditorView, characters: string) => {
         ranges.map((range, index) => plannedRange(range, plans[index] ?? [], map, characters)),
         state.selection.mainIndex,
     );
-    editor.dispatch({ changes, selection });
+    // Its own undo step, never joined with typing or another command just before it (R4b).
+    editor.dispatch({ changes, selection, annotations: isolateHistory.of("full") });
     editor.focus();
 };
 
