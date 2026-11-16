@@ -5862,3 +5862,102 @@ describe("list markers with text below", () => {
         },
     );
 });
+
+describe("very long lines", () => {
+    const LINE_LENGTH = 3_000_000;
+    const LIMIT_MS = 16;
+    const STYLES = ["**", "*", "`", "~~"];
+    const unit = "word **bold** and *it* `code` ~~s~~ x ";
+
+    const longLine = `${unit.repeat(Math.ceil(LINE_LENGTH / unit.length)).slice(0, LINE_LENGTH)} end **last** word`;
+
+    const paragraphs = Array.from({ length: 20_000 }, () => "some text **bold** more\n\n").join("");
+    const quoteLines = `${Array.from(
+        { length: 20_000 },
+        (_unused, index) => ["> q", ">", "> "][index % 3],
+    ).join("\n")}\n\n`;
+
+    it.each<[name: string, before: string]>([
+        ["20,000 paragraphs", paragraphs],
+        ["nothing (a complete tree)", ""],
+        ["20,000 quote lines", quoteLines],
+    ])("must read the pressed state quickly after %s", (_name, before) => {
+        expect.assertions(3);
+
+        const document = `${before}${longLine}\n\nafter`;
+        const lastStart = document.indexOf("**last**");
+        const editor = getEditor(document, { anchor: lastStart + 4 });
+
+        expect(checkBlock(editor, "**")).toEqual({
+            from: lastStart,
+            to: lastStart + 8,
+            content: "last",
+        });
+
+        const lineStart = before.length;
+        let best = Infinity;
+        for (let round = 0; round < 3 && best >= LIMIT_MS; round++) {
+            let slowest = 0;
+            for (let edit = 0; edit < 4; edit++) {
+                const cursor = editor.state.selection.main.head + 1;
+                editor.dispatch({
+                    changes: { from: lineStart + 5, insert: "x" },
+                    selection: { anchor: cursor },
+                });
+                for (const style of STYLES) {
+                    const started = performance.now();
+                    checkBlock(editor, style);
+                    slowest = Math.max(slowest, performance.now() - started);
+                }
+            }
+            best = Math.min(best, slowest);
+        }
+        expect(best).toBeLessThan(LIMIT_MS);
+
+        // the edits stay above the cursor's span, which still reads active
+        expect(checkBlock(editor, "**")?.content).toBe("last");
+    });
+
+    it.each<
+        [
+            name: string,
+            document: string,
+            cursor: number,
+            style: string,
+            match: BlockMatch | null,
+            expectedDoc: string,
+            expectedSelection: [number, number],
+            activeAfter: boolean,
+        ]
+    >([
+        [
+            "a span in a word",
+            "word **bold** end",
+            7,
+            "**",
+            { from: 5, to: 13, content: "bold" },
+            "word bold end",
+            [5, 5],
+            false,
+        ],
+        ["a list item's marker line", "- a\n  b", 0, "**", null, "- **a**\n  b", [2, 7], true],
+    ])(
+        "must still toggle %s",
+        (_name, document, cursor, style, match, expectedDoc, expectedSelection, activeAfter) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor: cursor });
+            expect(checkBlock(editor, style)).toEqual(match);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+                expectedSelection,
+            ]);
+            expect(checkBlock(editor, style) !== null).toBe(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+        },
+    );
+});

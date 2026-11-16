@@ -310,8 +310,10 @@ const cursorPart = (
     let plain = null as SyntaxNode | null;
     let row = null as SyntaxNode | null;
     let underline = null as Span | null;
+    // Only through blocks that hold others: a long line's inline nodes would cost every reading.
     eachNodeIn(tree, line.from, line.to, (ref) => {
         if (ref.name === "TableHeader" || ref.name === "TableRow") row ??= ref.node;
+        return CONTAINER_BLOCKS.has(ref.name);
     });
     eachBlock(tree, line.from, line.to, (node) => {
         const block = inlineContent(state, node);
@@ -532,14 +534,19 @@ export const readingTreeFor = (state: EditorState, range: Span): Tree | null => 
  * `REGION_BACK` characters; otherwise the earliest line in that reach that starts without
  * indentation, so a fenced code block opened there (with blank lines in it) still reads as code.
  * A fence opened further up reads wrong until the parser gets there. The parse ends at the first
- * blank line after the range, within `REGION_AHEAD` characters.
+ * blank line after the range, within `REGION_AHEAD` characters. On a line longer than that reach
+ * (one paragraph of megabytes), it starts and ends inside the line (`lineWindow`), so a span
+ * opened or closed outside that window reads wrong until then too.
  */
 const regionTree = (state: EditorState, tree: Tree, range: Span): Tree => {
     const parser = state.facet(language)?.parser;
     if (!parser) return tree;
     const line = state.doc.lineAt(range.to);
     const cached = regions.get(state.doc);
-    if (cached && cached.from <= range.from && line.to <= cached.to) return cached.tree;
+    const needed = line.to - range.to > REGION_AHEAD ? range.to : line.to;
+    if (cached && cached.from <= range.from && needed <= cached.to) return cached.tree;
+    const window = lineWindow(state, range);
+    if (window) return parseRegion(state, tree, parser, window.from, window.to);
     const reach = Math.max(0, range.from - REGION_BACK);
     const top = tree.topNode;
     const around = range.from < tree.length ? top.childBefore(range.from + 1) : top.lastChild;
@@ -559,7 +566,44 @@ const regionTree = (state: EditorState, tree: Tree, range: Span): Tree => {
         if (next.text.trim() === "" || next.to > line.to + REGION_AHEAD) break;
         last = next;
     }
-    const end = last.to;
+    return parseRegion(state, tree, parser, from, last.to);
+};
+
+/**
+ * The part of a long line a region parse takes around a range, when the line runs on past the
+ * reach before or after it: from the first word start in `REGION_BACK` characters before the
+ * range (a letter starts no block syntax), to the first space after `REGION_AHEAD` characters
+ * past it. Null for a line within reach.
+ */
+const lineWindow = (state: EditorState, range: Span): Span | null => {
+    const first = state.doc.lineAt(range.from);
+    const line = state.doc.lineAt(range.to);
+    const early = range.from - first.from > REGION_BACK;
+    const late = line.to - range.to > REGION_AHEAD;
+    if (!early && !late) return null;
+    let from = first.from;
+    if (early) {
+        const text = state.sliceDoc(range.from - REGION_BACK, range.from);
+        const start = /(?<=\s)\p{L}/u.exec(text);
+        from = range.from - REGION_BACK + (start ? start.index : 0);
+    }
+    let to = line.to;
+    if (late) {
+        const text = state.sliceDoc(range.to + REGION_AHEAD, range.to + 2 * REGION_AHEAD);
+        const space = /\s/.exec(text);
+        to = range.to + REGION_AHEAD + (space ? space.index : 0);
+    }
+    return { from, to };
+};
+
+/** A parse of the document from `from` to `end`, kept for the document. */
+const parseRegion = (
+    state: EditorState,
+    tree: Tree,
+    parser: { parse: (text: string) => Tree },
+    from: number,
+    end: number,
+): Tree => {
     const region = parser.parse(state.sliceDoc(from, end));
     // The parse's positions start at the region, so it goes into a tree of the document's length
     // at its offset. Tree is @lezer/common's class, which src doesn't import directly.

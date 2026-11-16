@@ -49,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar buttons for custom markers such as `==` reading inactive with the cursor right before a styled span, as in `x *==a==* y`, where clicking wrapped the italic in another pair instead of removing the highlight; and a strikethrough configured as `~` mishandling single tildes and empty pairs next to a stray `~~`. Custom markers now read and place their pairs the way Bold and Italic do.
 - Toolbar style buttons doing nothing on a lone backslash, such as a hard line break's, when the empty pair there could not render although a wider pair could. The pair now widens over the surrounding text instead.
 - Toolbar style buttons putting the pair on a list marker's line when the item's text starts on the next line and the cursor was in a nested empty item's marker (`- -`) or in a quote marker before the list (`> -`). The pair now wraps the item's text below in both cases.
+- Toolbar style buttons slowing down typing on a very long line: with a 3 MB paragraph at the end of a large document, every keystroke spent about 750 ms reading the buttons' state before the background parse arrived. The state is now read from a window of the line around the cursor.
 
 ## [3.0.0-beta.1] - 2026-08-09
 
