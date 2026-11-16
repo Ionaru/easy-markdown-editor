@@ -276,8 +276,9 @@ const isAtEmptyPoint = (state: EditorState, cursor: number): boolean => {
  * since CommonMark reads touching markers of one character as one run (italic on the code in
  * `` **a**`b` `` gives `` ***a**`b`* ``), then grows to the whitespace-delimited token (`*(*a)`
  * can't parse, `*(a)*` can), and when unmatched markers in the token break that, only over the
- * letters that touch it. Markers the parser doesn't know (`==`) widen the same way until GFM's
- * flanking rules read their pair (R3k: `==(==a)` can't pair, `==(a)==` can).
+ * letters that touch it. Last come the target's whole lines, then its whole block. Markers the
+ * parser doesn't know (`==`) widen the same way, short of the lines, until GFM's flanking rules
+ * read their pair (R3k: `==(==a)` can't pair, `==(a)==` can).
  */
 export const wrapTarget = (
     state: EditorState,
@@ -296,6 +297,14 @@ export const wrapTarget = (
         () => widenOverWords(state, tree, block, target),
         () => widenOverBrackets(state, tree, block, target),
     ];
+    // Last, the whole lines, then the whole block, with their stray markers escaped. Markers the
+    // parser doesn't know keep a run they can't pair in as literal text (R3k).
+    if (isMarkdownMarker(characters)) {
+        options.push(
+            () => widenToLines(state, tree, block, target, false),
+            () => widenToLines(state, tree, block, target, true),
+        );
+    }
     const targets: Span[] = [];
     // First a pair the parser reads with exactly the new markers, then one that shares a marker
     // with a run next to it (`**` + `*a*` reads as `*(**a**)*`): sharing first would let a
@@ -562,6 +571,28 @@ const widenToToken = (state: EditorState, tree: Tree, block: Span, target: Span)
     return trimBackslash(state, widenToAtom(state, tree, block, { from, to }));
 };
 
+/**
+ * Widens the target to the content of the lines of its block it lies on, or with `all` to the
+ * whole block, without the whitespace at the edges: stray markers can leave no pair inside a line
+ * that parses (`~~*~~ 2` + `*` in `😀~~c ~~*~~ 2`), but escaped, one around the whole line can.
+ */
+const widenToLines = (
+    state: EditorState,
+    tree: Tree,
+    block: Span,
+    target: Span,
+    all: boolean,
+): Span => {
+    const first = state.doc.lineAt(all ? block.from : target.from);
+    let from = Math.max(block.from, lineContentStart(block, first));
+    let to = Math.min(block.to, state.doc.lineAt(all ? block.to : target.to).to);
+    while (from < to && isSpace(charAt(state, from))) from++;
+    while (to > from && isSpace(charAt(state, to - 1))) to--;
+    from = Math.min(from, target.from);
+    to = Math.max(to, target.to);
+    return trimBackslash(state, widenToAtom(state, tree, block, { from, to }));
+};
+
 /** The brackets a link is made of. */
 const LINK_BRACKETS = [
     ["[", "]"],
@@ -614,8 +645,8 @@ const widenOverBrackets = (state: EditorState, tree: Tree, block: Span, target: 
  * Parses a block's content once with every new pair in `wraps` (and any empty pair) in place, to
  * see which pairs hold: each must read as a span of the style that takes part of each of its
  * markers (`*` + `**~b~**` reads as `*(**~b~**)*`), or with `exact`, whose markers are exactly
- * the new ones. Markers the parser doesn't know must pair by `markerTextPairs`. The content
- * leaves out the prefixes of
+ * the new ones. Markers the parser doesn't know must pair by `markerTextPairs`. Text in `cuts`
+ * (the markers other ranges remove) is left out. The content leaves out the prefixes of
  * continuation lines (quote markers, list indentation), which would otherwise read as code or
  * quotes on their own.
  */
@@ -625,6 +656,7 @@ export const wrapsRender = (
     wraps: Wrap[],
     characters: string,
     exact = false,
+    cuts: Span[] = [],
 ): boolean[] => {
     // The editor's markdown grammar (GFM, as easymde.ts sets it up) without the HTML parser it
     // nests into every tag, which adds nothing to the inline structure read here and makes a line
@@ -674,6 +706,9 @@ export const wrapsRender = (
                 edits.push({ at: mark.from, to: mark.to, insert: "", order: 3, wrap: -1, side: 0 });
         }
     });
+    for (const cut of cuts) {
+        edits.push({ at: cut.from, to: cut.to, insert: "", order: 3, wrap: -1, side: 0 });
+    }
     edits.sort((a, b) => a.at - b.at || a.order - b.order);
     const opens = wraps.map(() => -1);
     const closes = wraps.map(() => -1);

@@ -93,8 +93,19 @@ export const toggleBlock = (editor: EditorView, characters: string) => {
     const tree = treeFor(state, span, 20);
     const reads = ranges.map((range) => readParts(state, tree, range, characters, true));
     const solo = soloWraps(state, tree, characters);
-    const plans = planRanges(state, tree, reads, solo);
-    const changes = state.changes(planChanges(state, tree, plans.flat(), characters, solo));
+    // Pairs whose removal breaks a new pair stay, with their ranges' groups (R3m); each round
+    // keeps more pairs, so the rounds end.
+    const kept = new Set<string>();
+    let plans: Step[][];
+    let planned: Planned;
+    for (;;) {
+        plans = planRanges(state, tree, reads, kept, solo);
+        planned = planChanges(state, tree, plans.flat(), characters, solo);
+        const more = planned.breaking.filter((key) => !kept.has(key));
+        if (!more.length) break;
+        for (const key of more) kept.add(key);
+    }
+    const changes = state.changes(planned.specs);
     const map = positionMap(changes);
     const selection = EditorSelection.create(
         ranges.map((range, index) => plannedRange(range, plans[index] ?? [], map, characters)),
@@ -148,6 +159,14 @@ const soloWraps = (state: EditorState, tree: Tree, characters: string): SoloWrap
     return { wrapOf, rendersAlone };
 };
 
+/** The changes of a toggle, and the pairs whose removal breaks one of its new pairs (R3m). */
+interface Planned {
+    specs: ChangeSpec[];
+    breaking: string[];
+}
+
+const pairKey = (pair: Pair): string => `${pair.open.from}-${pair.close.to}`;
+
 /** The text a new pair's insertions reach: its markers and its escapes. */
 const wrapSpan = (wrap: Wrap): Span => ({
     from: Math.min(wrap.from, ...wrap.escapes),
@@ -158,13 +177,16 @@ const wrapSpan = (wrap: Wrap): Span => ({
  * Plans the ranges. Ranges whose changes on their own (the pair a range removes, or the new pair
  * it would get) overlap or touch in one block form a group (R2o, R3m), which toggles like the
  * parts of one range: when every part sits in a pair, all of them come off; otherwise the parts
- * without one get a new pair and the others stay. Code blocks give no parts, so such a range is
- * left alone. With many new pairs in a block, their targets stand in for the pairs.
+ * without one get a new pair and the others stay. A group holding a pair in `kept` (one whose
+ * removal would break another range's new pair) keeps its pairs too. Code blocks give no parts,
+ * so such a range is left alone. With many new pairs in a block, their targets stand in for the
+ * pairs.
  */
 const planRanges = (
     state: EditorState,
     tree: Tree,
     reads: { part: Part; pair: Pair | null }[][],
+    kept: Set<string>,
     solo: SoloWraps,
 ): Step[][] => {
     const plans = reads.map((read) =>
@@ -208,8 +230,14 @@ const planRanges = (
             last = span;
         }
     }
+    // A group that adds, or holds a pair whose removal would break another range's new pair
+    // (R3m), keeps its pairs.
     const off = new Set(
-        plans.flatMap((steps, index) => (steps.some((step) => !step.remove) ? [root(index)] : [])),
+        plans.flatMap((steps, index) =>
+            steps.some((step) => !step.remove || kept.has(pairKey(step.remove)))
+                ? [root(index)]
+                : [],
+        ),
     );
     for (const [index, steps] of plans.entries()) {
         if (!off.has(root(index))) continue;
@@ -243,8 +271,10 @@ const readParts = (
  * that overlap or touch get one pair around their union, so ranges never double the markers.
  * Each target gets the pair its range would get alone (rule 7); then each block is parsed once
  * with every new pair in place, and a pair that holds alone but not next to another range's pair
- * joins that range's target (R3m). With many new pairs in a block, one parse with the plain pairs
- * in place stands in for the checks alone, and only the pairs that fail there widen.
+ * joins that range's target (R3m). A joined target is widened like a selection's (rule 6), and
+ * the rounds go on until no pair joins. With many new pairs in a block, one parse with the plain
+ * pairs in place stands in for the checks alone, and only the pairs that fail there widen. Also
+ * returns the removed pairs that would break a new pair.
  */
 const planChanges = (
     state: EditorState,
@@ -252,7 +282,7 @@ const planChanges = (
     steps: Step[],
     characters: string,
     solo: SoloWraps,
-): ChangeSpec[] => {
+): Planned => {
     let adds = steps
         .filter((step) => !step.remove && !step.keep)
         .map((step) => ({
@@ -264,8 +294,11 @@ const planChanges = (
             ({ target }) =>
                 target.from < target.to || emptyPairReads(state, target.from, characters),
         );
-    for (let round = 0; round < 4; round++) {
-        adds = joinTargets(adds);
+    // Every round that goes on joins two targets or more, so the rounds end with every new pair
+    // checked; should they not, the last round joins each block's targets into one.
+    const rounds = adds.length;
+    for (let round = 0; ; round++) {
+        adds = joinTargets(round < rounds ? adds : joinBlocks(state, tree, adds));
         // Outside a block, a target keeps its text as it is.
         const wraps: Wrap[] = adds.map((add) => ({
             ...add.target,
@@ -295,12 +328,33 @@ const planChanges = (
                 });
             }
             if (checked) continue;
-            const together = wrapsRender(
-                state,
-                block,
-                indexes.map((index) => wraps[index] as Wrap),
-                characters,
-            );
+            const check = () =>
+                wrapsRender(
+                    state,
+                    block,
+                    indexes.map((index) => wraps[index] as Wrap),
+                    characters,
+                );
+            let together = check();
+            // A plain pair the shared parse let through only because another pair broke it gets
+            // the pair its range would get alone, once.
+            const replanned = new Set<number>();
+            for (let again = true; again;) {
+                again = false;
+                indexes.forEach((index, at) => {
+                    const wrap = wraps[index];
+                    if (together[at] || !wrap || wrap.from === wrap.to || replanned.has(index)) {
+                        return;
+                    }
+                    replanned.add(index);
+                    if (solo.rendersAlone(block, wrap)) return;
+                    const own = solo.wrapOf(block, targetOf(index));
+                    if (own === wrap) return;
+                    wraps[index] = own;
+                    again = true;
+                });
+                if (again) together = check();
+            }
             indexes.forEach((index, at) => {
                 const wrap = wraps[index];
                 if (together[at] || !wrap || wrap.from === wrap.to) return;
@@ -313,10 +367,12 @@ const planChanges = (
                 const add = adds[index];
                 const other = near === undefined ? undefined : adds[near];
                 if (!add || !other) return;
-                add.target = {
+                // The union is a target like a selection's, so it takes in what it cuts (rule 6).
+                add.target = findTarget(state, tree, {
                     from: Math.min(add.target.from, wrap.from, other.target.from),
                     to: Math.max(add.target.to, wrap.to, other.target.to),
-                };
+                    block,
+                });
                 other.target = add.target;
                 joined = true;
             });
@@ -328,24 +384,40 @@ const planChanges = (
             steps: add.steps,
             target: wraps[index] ?? add.target,
         }));
-        if (!joined && joinTargets(spans).length === spans.length) break;
-        if (!joined)
-            adds = spans.map(({ steps, target }) => ({
-                steps,
-                target: { from: target.from, to: target.to },
-            }));
+        const merged = joinTargets(spans);
+        if (!joined && merged.length === spans.length) break;
+        if (!joined) {
+            // Pairs that overlap get one pair around their union, taken as one selection's
+            // target (rule 6).
+            const starts = new Set(spans.map(({ steps }) => steps[0]));
+            adds = merged.map(({ steps, target }) => {
+                const block = steps[0]?.part.block;
+                const span = { from: target.from, to: target.to };
+                const several = steps.filter((step) => starts.has(step)).length > 1;
+                return {
+                    steps,
+                    target: several && block ? findTarget(state, tree, { ...span, block }) : span,
+                };
+            });
+        }
     }
 
     const specs = new Map<string, ChangeSpec>();
     const remove = ({ from, to }: Span) => specs.set(`${from}-${to}`, { from, to });
+    // The pairs removed, each with the text its removal deletes.
+    const cuts = new Map<string, { span: Span; marks: Span[] }>();
     for (const step of steps) {
-        if (!step.remove) continue;
+        if (!step.remove || cuts.has(pairKey(step.remove))) continue;
         const block = step.part.block;
+        const marks: Span[] = [];
         for (const pair of [step.remove, ...redundantPairs(state, tree, block, step.remove)]) {
             const [open, close] = removalSpans(state, pair);
             remove(open);
             remove(close);
+            marks.push(open, close);
         }
+        const { open, close } = step.remove;
+        cuts.set(pairKey(step.remove), { span: { from: open.from, to: close.to }, marks });
     }
     const inserts: ChangeSpec[] = [];
     const seen = new Set<Wrap>();
@@ -369,7 +441,46 @@ const planChanges = (
             remove(pair.close);
         }
     }
-    return [...specs.values(), ...inserts];
+    return {
+        specs: [...specs.values(), ...inserts],
+        breaking: breaking(state, adds, cuts, characters),
+    };
+};
+
+/**
+ * For each new pair that holds without the removals but not with them (a backtick a removed code
+ * span leaves closes new code), the removed pair nearest it. Ranges whose changes interact form
+ * one group (R3m), so those pairs stay.
+ */
+const breaking = (
+    state: EditorState,
+    adds: { steps: Step[]; target: Span }[],
+    cuts: Map<string, { span: Span; marks: Span[] }>,
+    characters: string,
+): string[] => {
+    const found: string[] = [];
+    if (!cuts.size) return found;
+    for (const indexes of groupByBlock(adds).values()) {
+        const block = adds[indexes[0] ?? 0]?.steps[0]?.part.block;
+        if (!block) continue;
+        const near = [...cuts].filter(
+            ([, { span }]) => block.from <= span.from && span.to <= block.to,
+        );
+        const wraps = indexes.flatMap((index) => {
+            const wrap = adds[index]?.steps[0]?.add;
+            return wrap && wrap.from < wrap.to ? [wrap] : [];
+        });
+        if (!near.length || !wraps.length) continue;
+        const before = wrapsRender(state, block, wraps, characters);
+        const marks = near.flatMap(([, { marks }]) => marks);
+        const after = wrapsRender(state, block, wraps, characters, false, marks);
+        wraps.forEach((wrap, at) => {
+            if (!before[at] || after[at]) return;
+            near.sort(([, a], [, b]) => gap(a.span, wrap) - gap(b.span, wrap));
+            if (near[0]) found.push(near[0][0]);
+        });
+    }
+    return found;
 };
 
 /**
@@ -507,6 +618,27 @@ const otherStyles = (text: string, except: string | undefined): string => {
         },
     });
     return found.sort().join("|");
+};
+
+/** Gives every target in a block the union of the block's targets, taking in what it cuts. */
+const joinBlocks = (state: EditorState, tree: Tree, adds: { steps: Step[]; target: Span }[]) => {
+    const unions = new Map<number, Span>();
+    for (const { steps, target } of adds) {
+        const key = steps[0]?.part.block?.from ?? -1;
+        const union = unions.get(key) ?? target;
+        unions.set(key, {
+            from: Math.min(union.from, target.from),
+            to: Math.max(union.to, target.to),
+        });
+    }
+    return adds.map(({ steps, target }) => {
+        const block = steps[0]?.part.block;
+        const union = block ? unions.get(block.from) : undefined;
+        return {
+            steps,
+            target: block && union ? findTarget(state, tree, { ...union, block }) : target,
+        };
+    });
 };
 
 /**

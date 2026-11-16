@@ -3712,3 +3712,290 @@ describe("unmatched brackets", () => {
         },
     );
 });
+
+describe("joined targets of several ranges", () => {
+    type Span = [number, number];
+
+    it.each<[string, string, Span[], string, Span | null, string, Span[], string]>([
+        [
+            "cursors and a selection among stray stars (emphasis)",
+            "b  *-)é",
+            [
+                [2, 2],
+                [3, 4],
+                [5, 6],
+            ],
+            "_",
+            null,
+            "b  _*-)é_",
+            [[3, 9]],
+            "b  *-)é",
+        ],
+        [
+            "cursors and a selection among stray stars (strong)",
+            "😀  c;c&",
+            [
+                [3, 3],
+                [5, 5],
+                [7, 8],
+            ],
+            "*",
+            null,
+            "😀  *c;c&*",
+            [[4, 10]],
+            "😀  c;c&",
+        ],
+        [
+            "five ranges among stray stars (strikethrough)",
+            "2*b*u a~~*a** x*~x",
+            [
+                [2, 2],
+                [4, 4],
+                [8, 9],
+                [11, 11],
+                [16, 17],
+            ],
+            "~~",
+            null,
+            "~~2*b*u a\\~\\~*a** x*\\~x~~",
+            [[0, 25]],
+            "2*b*u a\\~\\~*a** x*\\~x",
+        ],
+        [
+            "a code span that stays so that its backtick cannot close the new code",
+            "``>`-``é`",
+            [
+                [4, 4],
+                [8, 9],
+            ],
+            "`",
+            [0, 7],
+            "``>`-``é`` ` ``",
+            [
+                [0, 7],
+                [8, 15],
+            ],
+            ">`-é`",
+        ],
+        [
+            "a removal that would break the pair of another range",
+            "~*~~\n\\e*",
+            [
+                [2, 3],
+                [5, 5],
+                [6, 7],
+            ],
+            "~~",
+            [0, 3],
+            "~*~~\n~~\\e*~~",
+            [
+                [0, 3],
+                [5, 12],
+            ],
+            "*~\n\\e*",
+        ],
+        [
+            "nine ranges over three lines (strikethrough)",
+            "a;é~x\n😀 😀\nc)m 😀 ~~~==",
+            [
+                [1, 1],
+                [2, 3],
+                [4, 5],
+                [6, 6],
+                [9, 9],
+                [12, 12],
+                [14, 15],
+                [18, 18],
+                [23, 24],
+            ],
+            "~~",
+            null,
+            "~~a~~;~~é~~\\~~~x~~\n~~😀~~ ~~😀~~\n~~c~~)~~m~~ ~~😀~~ ~~\\~\\~\\~==~~",
+            [
+                [0, 5],
+                [6, 11],
+                [13, 18],
+                [19, 25],
+                [26, 32],
+                [33, 38],
+                [39, 44],
+                [45, 51],
+                [52, 64],
+            ],
+            "a;é\\~x\n😀 😀\nc)m 😀 \\~\\~\\~==",
+        ],
+        [
+            "three ranges around a stray closer (emphasis)",
+            "😀~~c ~~*~~ 2😀é<b>",
+            [
+                [8, 9],
+                [12, 13],
+                [18, 18],
+            ],
+            "*",
+            null,
+            "*😀~~c ~~\\*~~ 2😀é<b>*",
+            [[0, 22]],
+            "😀~~c ~~\\*~~ 2😀é<b>",
+        ],
+    ])(
+        "must join the targets for %s so that every range reads and it restores",
+        (
+            _name,
+            document,
+            ranges,
+            style,
+            expectedCheck,
+            expectedDocument,
+            expectedRanges,
+            expectedAgain,
+        ) => {
+            expect.assertions(5 + expectedRanges.length);
+
+            const editor = getMultiEditor(document, ranges);
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
+                expectedRanges,
+            );
+            for (const [from, to] of expectedRanges) {
+                const single = getEditor(expectedDocument, { anchor: from, head: to });
+                expect(checkBlock(single, style)).not.toBeNull();
+            }
+            expect(checkBlock(editor, style)).not.toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
+        },
+    );
+
+    it.each<[string, string, Span, string, string, Span, string]>([
+        [
+            "a selection spanning stray stars (strikethrough)",
+            "2*b*u a~~*a** x*~x",
+            [2, 17],
+            "~~",
+            "~~2*b*u a\\~\\~*a** x*\\~x~~",
+            [0, 25],
+            "2*b*u a\\~\\~*a** x*\\~x",
+        ],
+        [
+            "a selection over a stray closer when no wrap renders (emphasis)",
+            "😀~~c ~~*~~ 2😀é<b>",
+            [8, 19],
+            "*",
+            "*😀~~c ~~\\*~~ 2😀é<b>*",
+            [0, 22],
+            "😀~~c ~~\\*~~ 2😀é<b>",
+        ],
+    ])(
+        "must wrap %s so that it reads and restores",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            expectedDocument,
+            expectedRange,
+            expectedAgain,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            const { from, to } = editor.state.selection.main;
+            expect([from, to]).toEqual(expectedRange);
+            expect(checkBlock(editor, style)).not.toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
+        },
+    );
+
+    it.each<[string, string, Span[], string, Span | null, string, Span[], string]>([
+        [
+            "two cursors in separate words",
+            "one two three",
+            [
+                [1, 1],
+                [9, 9],
+            ],
+            "**",
+            null,
+            "**one** two **three**",
+            [
+                [0, 7],
+                [12, 21],
+            ],
+            "one two three",
+        ],
+    ])(
+        "must keep the separate pairs for %s",
+        (
+            _name,
+            document,
+            ranges,
+            style,
+            expectedCheck,
+            expectedDocument,
+            expectedRanges,
+            expectedAgain,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getMultiEditor(document, ranges);
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
+                expectedRanges,
+            );
+            expect(checkBlock(editor, style)).not.toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
+        },
+    );
+
+    it("must not join ranges that do not interact", () => {
+        expect.assertions(5);
+
+        const editor = getMultiEditor("`a` b c", [
+            [1, 1],
+            [6, 6],
+        ]);
+        const before = checkBlock(editor, "`");
+        expect(before === null ? null : [before.from, before.to]).toEqual([0, 3]);
+
+        toggleBlock(editor, "`");
+        expect(editor.state.doc.toString()).toBe("a b `c`");
+        expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+            [0, 0],
+            [4, 7],
+        ]);
+
+        toggleBlock(editor, "`");
+        expect(editor.state.doc.toString()).toBe("`a` b c");
+        expect(editor.state.selection.ranges).toHaveLength(2);
+    });
+
+    it("must keep the literal run of a configured marker without a whole-line wrap", () => {
+        expect.assertions(3);
+
+        const editor = getEditor("x == a == y", { anchor: 9 });
+        expect(checkBlock(editor, "==")).toBeNull();
+
+        toggleBlock(editor, "==");
+        expect(editor.state.doc.toString()).toBe("x == a ====== y");
+        const { from, to } = editor.state.selection.main;
+        expect([from, to]).toEqual([7, 13]);
+    });
+});
