@@ -232,7 +232,7 @@ const planRanges = (
         }
         const wrap = solo.wrapOf(block, target);
         if (wrap.unread) return true;
-        return wrap.from === wrap.to && !emptyPairReads(state, wrap.from, wrap.marker);
+        return wrap.from === wrap.to && !emptyPairReads(state, block, wrap.from, wrap.marker);
     };
     const spans = plans.flatMap((steps, index) =>
         steps.flatMap((step) => {
@@ -327,7 +327,7 @@ const planChanges = (
         .filter(({ steps: [step], target }) => {
             const block = step?.part.block ?? null;
             if (target.from === target.to) {
-                return emptyPairReads(state, target.from, characters);
+                return emptyPairReads(state, block, target.from, characters);
             }
             const many = (addsIn.get(block?.from ?? -1) ?? 0) > SOLO_CHECKS;
             return !block || many || !solo.wrapOf(block, target).unread;
@@ -534,22 +534,62 @@ const breaking = (
  * of two: a cursor in the middle of `********` gets no italic pair, since 5 + 5 stars never read.
  * Stars after a bare bullet's star must not make the line a thematic break (`*` + `**` gives
  * `*****`), which reads as one (R3i). Configured marker text must not touch its own characters,
- * which would make a longer run, literal text (R3k: `=` + `==` gives `=====`).
+ * which would make a longer run, literal text (R3k: `=` + `==` gives `=====`). Nor may the new
+ * markers pair with a stray run elsewhere in the block into a span with text, whose marker the
+ * cursor then sits in (R2d: `__f`=|=` + `_` gives `__f`=__=`, bold).
  */
-const emptyPairReads = (state: EditorState, at: number, characters: string): boolean => {
+const emptyPairReads = (
+    state: EditorState,
+    block: Span | null,
+    at: number,
+    characters: string,
+): boolean => {
     if (!isMarkdownMarker(characters)) {
         const own = (char: string) => char !== "" && characters.includes(char);
         return !own(charBefore(state, at)) && !own(charAfter(state, at));
     }
     const char = characters[0] ?? "";
-    if (!/^[*_~]$/.test(char)) return true;
     let run = 0;
     while (charAt(state, at - run - 1) === char && charAt(state, at + run) === char) run++;
+    if (block && joinsSpan(state, block, at, run, characters)) return false;
+    if (!/^[*_~]$/.test(char)) return true;
     const line = state.doc.lineAt(at);
     const text =
         state.sliceDoc(line.from, at) + characters + characters + state.sliceDoc(at, line.to);
     if (charAt(state, at - run - 1) === "*" && isStarRule(text)) return false;
     return run + characters.length <= (char === "~" ? 2 : 3);
+};
+
+/**
+ * Whether an empty pair at a point, in the middle of a mirrored run of its character `run` long
+ * on each side, parses as a marker of a span with text around the point (R2d). Only the block
+ * within `PARTNER_REACH` of the point is parsed, and only when it holds the character outside
+ * that run, which the new markers could pair with.
+ */
+const joinsSpan = (
+    state: EditorState,
+    block: Span,
+    at: number,
+    run: number,
+    characters: string,
+): boolean => {
+    const char = characters[0] ?? "";
+    let start = Math.max(block.from, at - PARTNER_REACH);
+    // On a continuation line, the scope starts after the line's prefix.
+    if (start > block.from) {
+        start = Math.max(start, lineContentStart(block, state.doc.lineAt(start)));
+    }
+    const end = Math.min(block.to, at + PARTNER_REACH);
+    if (!state.sliceDoc(start, Math.max(start, at - run)).includes(char)) {
+        if (!state.sliceDoc(Math.min(end, at + run), end).includes(char)) return false;
+    }
+    const before = blockText(state, { from: start, to: at }, []);
+    // Text that goes on from the pair: nothing before it.
+    const after = blockText(state, { from: at, to: end }, [], false);
+    const text = before + characters + characters + after;
+    const parsed = markdownLanguage.parser.parse(text);
+    const cursor = before.length + characters.length;
+    return markerAround(EditorState.create({ doc: text }), parsed, cursor);
 };
 
 /** The indexes of the adds per block, by the block's start (-1 for none). */

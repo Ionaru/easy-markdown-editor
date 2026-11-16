@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons inserting markers that can never render, and merging spans into a pair whose removal lost one of them: selecting `*one*__two__` and clicking Italic configured as `_` gave `_one__two___`, and a second click left `one__two__`. The new pair now nests around such spans, `_*one*__two___`, and where no pair can render nothing is inserted.
 - Toolbar style buttons breaking a table in the preview when a line of `===` follows it: selecting the `|---|---|` row and clicking Strikethrough gave `~~|---|---|~~`, and the table rendered as text. Markers no longer go into a table's header or delimiter row there.
 - Toolbar style buttons splitting a paragraph when the new pair merged a span whose marker stood alone on a line: Code over a paragraph whose second line held only a code span's closing backtick removed that backtick, leaving a blank line and two paragraphs without code. Such spans now stay inside the new pair.
+- Toolbar style buttons inserting an empty pair that closed an earlier unclosed marker into a styled span: Italic with the cursor in `()` of `**note () here` gave `**note (**) here`, which renders `note (` bold, and the next click added more stars. Such an empty pair is no longer inserted.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

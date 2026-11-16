@@ -4986,3 +4986,55 @@ describe("merges that would split a paragraph", () => {
         expect(editor.state.selection.main.to).toBe(10);
     });
 });
+
+describe("empty pairs closing stray markers", () => {
+    it.each<[string, string, number, string]>([
+        ["a stray bold run before brackets", "**note () here", 8, "*"],
+        ["a stray underscore run before brackets", "__init () more", 8, "_"],
+        ["a stray underscore run after an emoji and an equals run", "==😀x__&😀", 1, "_"],
+        ["a stray code run before a trailing space", "``c ", 4, "`"],
+        ["a stray code run on a later line", "\\ a\n``b``", 0, "`"],
+        ["a stray code run before a tag and spaces", "``</b>é  ", 8, "`"],
+    ])("must insert nothing for %s", (_name, document, cursor, style) => {
+        expect.assertions(4);
+
+        const editor = getEditor(document, { anchor: cursor });
+        expect(checkBlock(editor, style)).toBeNull();
+
+        toggleBlock(editor, style);
+        expect(editor.state.doc.toString()).toBe(document);
+        expect(editor.state.selection.main.from).toBe(cursor);
+        expect(editor.state.selection.main.to).toBe(cursor);
+    });
+
+    it.each<[string, string, number, string, string, number]>([
+        ["a pair with no stray marker", "a () b", 3, "_", "a (__) b", 4],
+        ["a pair after a closed bold span", "**a** () b", 7, "*", "**a** (**) b", 8],
+        [
+            "a pair beside a closed underscore span",
+            "call __init__ () now",
+            15,
+            "_",
+            "call __init__ (__) now",
+            16,
+        ],
+        ["a strikethrough pair after a stray run", "~~old () new", 7, "~~", "~~old (~~~~) new", 9],
+    ])(
+        "must still insert the empty pair, read it as active and take it off again for %s",
+        (_name, document, cursor, style, expectedDocument, expectedCursor) => {
+            expect.assertions(6);
+
+            const editor = getEditor(document, { anchor: cursor });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.main.from).toBe(expectedCursor);
+            expect(editor.state.selection.main.to).toBe(expectedCursor);
+            expect(checkBlock(editor, style)).not.toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+        },
+    );
+});
