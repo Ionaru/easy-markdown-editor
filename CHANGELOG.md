@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons adding markers inside an unclosed code fence at the end of the document, after a task box whose text starts on the next line (`- [ ] ****` instead of wrapping the first word of that text), and before the pipe of a table row holding one empty cell. The pair now goes nowhere in the code block, around the task's first word, and into the empty cell.
 - Toolbar style buttons inserting an empty pair on a blank line that changed the text around it: Bold on an indented blank line in an indented code block added stars to the code, and Code on the blank line under a paragraph with a stray double backtick closed it into code. The pair is now checked with the lines it joins, and an empty code pair uses a backtick run that stays empty there.
 - Toolbar buttons for custom markers such as `==` reading inactive with the cursor right before a styled span, as in `x *==a==* y`, where clicking wrapped the italic in another pair instead of removing the highlight; and a strikethrough configured as `~` mishandling single tildes and empty pairs next to a stray `~~`. Custom markers now read and place their pairs the way Bold and Italic do.
+- Toolbar style buttons doing nothing on a lone backslash, such as a hard line break's, when the empty pair there could not render although a wider pair could. The pair now widens over the surrounding text instead.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

@@ -326,8 +326,12 @@ export const wrapTarget = (
     for (const exact of [true, false]) {
         for (const [index, next] of options.entries()) {
             const option = (targets[index] ??= next());
+            // An option must hold the target (a lone backslash's token trims to the text before it).
+            if (option.from > target.from || option.to < target.to) continue;
             for (const escape of escapes) {
                 const wrap = planWrap(state, tree, block, option, characters, escape);
+                // An empty code pair that would open a fence is no option (R4f).
+                if (wrap.unread) continue;
                 if (wrapsRender(state, block, [wrap], characters, exact)[0]) return wrap;
             }
         }
@@ -335,18 +339,26 @@ export const wrapTarget = (
     // Then any span of the target's lines around it that cuts nothing, smallest first, and code
     // with the shortest backtick run nothing inside it can close (a stray run after the target
     // can't take the new opener).
-    const spans = spansAround(state, tree, block, target);
-    for (const option of [...targets, ...spans]) {
+    const lines = spansAround(state, tree, block, target, false);
+    // Last, the spans of the whole block, when the target's lines hold none that parses (a lone
+    // hard-break backslash, `\` + `~~` on the line below gives `~~\` ... `*~~`).
+    const tried = new Set(lines.map((span) => `${span.from}-${span.to}`));
+    const wide = spansAround(state, tree, block, target, true).filter(
+        (span) => !tried.has(`${span.from}-${span.to}`),
+    );
+    for (const option of [...targets, ...lines, ...wide]) {
+        if (option.from > target.from || option.to < target.to) continue;
         for (const escape of escapes) {
             for (const shortest of styleOf(characters) === "code" ? [false, true] : [false]) {
                 const wrap = planWrap(state, tree, block, option, characters, escape, shortest);
-                if (wrapsRender(state, block, [wrap], characters)[0]) return wrap;
+                if (!wrap.unread && wrapsRender(state, block, [wrap], characters)[0]) return wrap;
             }
         }
     }
     // Before nothing, the same options with the same-style spans inside kept, nested, where
     // merging them leaves no pair that parses (R5a: `*a*__b__` + `_` gives `_*a*__b___`).
-    for (const option of [...targets, ...spans]) {
+    for (const option of [...targets, ...lines, ...wide]) {
+        if (option.from > target.from || option.to < target.to) continue;
         for (const escape of escapes) {
             if (!planWrap(state, tree, block, option, characters, escape).merged.length) continue;
             const wrap = planWrap(state, tree, block, option, characters, escape, false, true);
@@ -364,15 +376,25 @@ const SEARCH_LIMIT = 48;
 const SEARCH_BLOCK = 4000;
 
 /**
- * The spans of the target's lines that hold it and cut nothing (no word, run of one marker
- * character, span, link, code span or tag), smallest first, at most `SEARCH_LIMIT` of them; none
- * in a block longer than `SEARCH_BLOCK`.
+ * The spans of the target's lines (with `whole`, of the block) that hold it and cut nothing (no
+ * word, run of one marker character, span, link, code span or tag), smallest first, at most
+ * `SEARCH_LIMIT` of them; none in a block longer than `SEARCH_BLOCK`.
  */
-const spansAround = (state: EditorState, tree: Tree, block: Span, target: Span): Span[] => {
+const spansAround = (
+    state: EditorState,
+    tree: Tree,
+    block: Span,
+    target: Span,
+    whole: boolean,
+): Span[] => {
     if (block.to - block.from > SEARCH_BLOCK) return [];
-    const start = Math.max(block.from, lineContentStart(block, state.doc.lineAt(target.from)));
-    const end = Math.min(block.to, state.doc.lineAt(target.to).to);
+    const start = whole
+        ? block.from
+        : Math.max(block.from, lineContentStart(block, state.doc.lineAt(target.from)));
+    const end = whole ? block.to : Math.min(block.to, state.doc.lineAt(target.to).to);
+    // Not in a continuation line's prefix (quote markers, indentation).
     const edge = (position: number) =>
+        position >= lineContentStart(block, state.doc.lineAt(position)) &&
         !/[\udc00-\udfff]/.test(charAt(state, position)) &&
         !(
             isWordCharacter(charBefore(state, position)) &&

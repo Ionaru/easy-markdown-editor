@@ -292,7 +292,8 @@ const planRanges = (
  * The target of a part's new pair (rule 6). Where the toolbar's empty pair would open a fence
  * (before a lone backslash at a line's start: `~~~~\\ a`), which never reads, the pair goes where
  * the widening of a target that doesn't parse puts it instead, when one parses around the cursor
- * (R4f: no pair only when none can).
+ * (R4f: no pair only when none can). So it does where a lone backslash token left the target
+ * empty (R2l) and the empty pair there doesn't read.
  */
 const pairTarget = (
     state: EditorState,
@@ -304,7 +305,11 @@ const pairTarget = (
     const target = findTarget(state, tree, part);
     const block = part.block;
     if (!block || target.from < target.to) return target;
-    if (!opensFence(state, block, target.from, solo.wrapOf(block, target).marker)) return target;
+    const marker = solo.wrapOf(block, target).marker;
+    if (!opensFence(state, block, target.from, marker)) {
+        const point = isMirrored(charBefore(state, target.from), charAfter(state, target.from));
+        if (point || emptyPairReads(state, tree, block, target.from, marker)) return target;
+    }
     const wide = wrapTarget(state, tree, block, target, characters);
     const holds = !wide.unread && wide.from <= target.from && target.to <= wide.to;
     return holds && wide.from < wide.to ? { from: wide.from, to: wide.to } : target;

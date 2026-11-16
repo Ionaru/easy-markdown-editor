@@ -5713,3 +5713,104 @@ describe("configured markers read like parsed spans", () => {
         expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([[anchor, head]]);
     });
 });
+
+describe("lone backslashes", () => {
+    it.each<
+        [
+            string,
+            string,
+            [number, number],
+            string,
+            [number, number] | null,
+            string,
+            [number, number],
+            boolean,
+            string,
+        ]
+    >([
+        [
+            "a hard break whose empty pair would close a stray double underscore",
+            "| -\\~def \n|---|\n\n\\\n!\\~\n'x** http://x.y!\\bc__\\_",
+            [17, 19],
+            "_",
+            null,
+            "| -\\~def \n|---|\n\n_\\\n!\\~\n'x** http://x.y!\\bc\\_\\_\\__",
+            [17, 50],
+            true,
+            "| -\\~def \n|---|\n\n\\\n!\\~\n'x** http://x.y!\\bc\\_\\_\\_",
+        ],
+        [
+            "a lone backslash whose empty code pair would land in code",
+            "> bc\\\n \n2) x[l](u)\\=\n2) \\\n  x- ==\\=  \n\\\n  ``",
+            [24, 24],
+            "`",
+            null,
+            "> bc\\\n \n2) x[l](u)\\=\n2) ` \\\n  x- ==\\=  \n\\\n  `` `",
+            [24, 48],
+            true,
+            "> bc\\\n \n2) x[l](u)\\=\n2) \\\n  x- ==\\=  \n\\\n  ``",
+        ],
+        [
+            "a lone backslash whose empty pair reads",
+            "a\n\\\nb __c",
+            [2, 3],
+            "_",
+            null,
+            "a\n__\\\nb __c",
+            [3, 3],
+            true,
+            "a\n\\\nb __c",
+        ],
+        [
+            "a cursor on a line before a hard break",
+            "line one\\\nline two",
+            [8, 8],
+            "**",
+            null,
+            "line **one**\\\nline two",
+            [5, 12],
+            true,
+            "line one\\\nline two",
+        ],
+        [
+            "a backslash between spaces",
+            "see \\ here **x",
+            [4, 4],
+            "*",
+            null,
+            "see **\\ here **x",
+            [5, 5],
+            true,
+            "see \\ here **x",
+        ],
+    ])(
+        "must read and toggle %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            expectedCheck,
+            expectedDoc,
+            expectedSelection,
+            activeAfter,
+            expectedAgain,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+                expectedSelection,
+            ]);
+            expect(checkBlock(editor, style) !== null).toBe(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
+        },
+    );
+});
