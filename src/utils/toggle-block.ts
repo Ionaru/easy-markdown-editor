@@ -1,6 +1,6 @@
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState, type SelectionRange } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import escapeStringRegexp from "escape-string-regexp";
 
 export interface BlockMatch {
     from: number;
@@ -8,86 +8,270 @@ export interface BlockMatch {
     content: string;
 }
 
+interface Span {
+    from: number;
+    to: number;
+}
+
+interface Pair {
+    open: Span;
+    close: Span;
+}
+
+type Tree = ReturnType<typeof syntaxTree>;
+type SyntaxNode = ReturnType<Tree["resolve"]>;
+
 /**
  * Checks whether the selection matches a formatted block of text.
  */
-export const checkBlock = (editor: EditorView, characters: string): BlockMatch | null =>
-    findBlock(editor.state, editor.state.selection.main, characters, false);
+export const checkBlock = (editor: EditorView, characters: string): BlockMatch | null => {
+    const { state } = editor;
+    // Reads whatever part of the document is parsed: this runs on every update, and the parser
+    // sends another update when it gets further.
+    const pair = findPair(state, syntaxTree(state), state.selection.main, characters);
+    if (!pair) return null;
+    return {
+        from: pair.open.from,
+        to: pair.close.to,
+        content: state.sliceDoc(pair.open.to, pair.close.from),
+    };
+};
 
 /**
  * Toggles a block of text to be formatted. Every selection range is toggled on its own.
  */
 export const toggleBlock = (editor: EditorView, characters: string) => {
     const { state } = editor;
-    const offset = characters.length * 2;
-
+    const end = state.doc.lineAt(state.selection.ranges.at(-1)?.to ?? 0).to;
+    const tree = ensureSyntaxTree(state, end, 200) ?? syntaxTree(state);
     editor.dispatch(
         state.changeByRange((range) => {
-            const match = findBlock(state, range, characters, false);
-            if (match) {
-                return {
-                    changes: [{ from: match.from, insert: match.content, to: match.to }],
-                    range: EditorSelection.range(match.from, match.to - offset),
-                };
-            }
-            if (isInsideEmptyPair(state, range)) {
-                const cursor = range.from;
-                return {
-                    changes: [{ from: cursor, insert: characters + characters }],
-                    range: EditorSelection.cursor(cursor + characters.length),
-                };
-            }
-            const { from, to } = expandSelection(state, range, characters, true);
-            const text = state.sliceDoc(from, to);
-            return {
-                changes: [{ from, insert: `${characters}${text}${characters}`, to }],
-                range:
-                    from === to
-                        ? EditorSelection.cursor(from + characters.length)
-                        : EditorSelection.range(from, to + offset),
-            };
+            const pair = findPair(state, tree, range, characters);
+            if (pair) return removePair(state, range, pair);
+            return addPair(state, range, characters);
         }),
     );
-
     editor.focus();
 };
 
-const matchWindow = (
-    state: EditorState,
-    range: SelectionRange,
-    characters: string,
-    minimal: boolean,
-): BlockMatch | null => {
-    const { from, to } = expandSelection(state, range, characters, minimal);
-    const escaped = escapeStringRegexp(characters);
-    const match = new RegExp(`^${escaped}(.*)${escaped}$`, "s").exec(state.sliceDoc(from, to));
-    if (!match) return null;
-    return { from, to, content: match[1] ?? "" };
+const removePair = (state: EditorState, range: SelectionRange, pair: Pair) => {
+    const openLength = pair.open.to - pair.open.from;
+    const content = state.sliceDoc(pair.open.to, pair.close.from);
+    const changes = [
+        { from: pair.open.from, to: pair.open.to },
+        { from: pair.close.from, to: pair.close.to },
+    ];
+    // An empty pair (or one holding only other markers) keeps the cursor where it was, so typing
+    // continues inside the remaining markers instead of replacing them.
+    if (range.empty && !hasWordCharacter(content)) {
+        const cursor = state.changes(changes).mapPos(range.from, -1);
+        return { changes, range: EditorSelection.cursor(cursor) };
+    }
+    return {
+        changes,
+        range: EditorSelection.range(pair.open.from, pair.close.from - openLength),
+    };
 };
 
+/**
+ * Wraps the text around the range in a new pair, or puts an empty pair in at a cursor that has
+ * no text to wrap.
+ */
+const addPair = (state: EditorState, range: SelectionRange, characters: string) => {
+    const { from, to } = isInsideEmptyPair(state, range)
+        ? range
+        : expandSelection(state, range, characters);
+    if (from === to) {
+        return {
+            changes: [{ from, insert: characters + characters }],
+            range: EditorSelection.cursor(from + characters.length),
+        };
+    }
+    return {
+        changes: [
+            { from, insert: characters },
+            { from: to, insert: characters },
+        ],
+        range: EditorSelection.range(from, to + characters.length * 2),
+    };
+};
+
+/** Characters that markdown's inline styles are made of. */
+const MARKER_CHARACTERS = new Set(["*", "_", "~", "`", "^"]);
+const isMarkerCharacter = (char: string): boolean => MARKER_CHARACTERS.has(char);
 const isWordCharacter = (char: string): boolean => /[\p{L}\p{N}]/u.test(char);
+const hasWordCharacter = (text: string): boolean => /[\p{L}\p{N}]/u.test(text);
+const isSpace = (char: string): boolean => char === "" || /\s/.test(char);
+
+/** Markers the markdown parser knows as inline styles. Others are matched as plain text. */
+const isMarkdownMarker = (characters: string): boolean =>
+    /^(\*{1,2}|_{1,2}|~{1,2}|`+|\^)$/.test(characters);
+
+const findPair = (
+    state: EditorState,
+    tree: Tree,
+    range: SelectionRange,
+    characters: string,
+): Pair | null =>
+    (range.empty ? findEmptyStructurePair(state, range.from, characters) : null) ??
+    (isMarkdownMarker(characters)
+        ? findSyntaxPair(state, tree, range, characters)
+        : findTextPair(state, range, characters));
+
+const BRACKETS: Record<string, string> = { "(": ")", "[": "]", "{": "}", "<": ">" };
+
+/** Two characters mirror each other around a cursor: the same punctuation, or a bracket pair. */
+const isMirrored = (before: string, after: string): boolean => {
+    if (isWordCharacter(before) || isWordCharacter(after)) return false;
+    if (isSpace(before) && isSpace(after)) return true;
+    return before === after || BRACKETS[before] === after;
+};
 
 /**
- * Detects an empty pair of delimiters with the cursor exactly in the middle. The expansion in
- * `expandSelection` needs content between the delimiters, so it can't settle on an empty pair.
+ * Reads the run of marker characters around a collapsed cursor as nested empty pairs, as the
+ * toolbar leaves them (`**~~|~~**`). The run must mirror itself around the cursor, and what lies
+ * just outside it must mirror too, so a cursor between the stars of a closing marker
+ * (`**foo*|*`) doesn't count.
  */
-const findEmptyPair = (
+const findEmptyStructurePair = (
+    state: EditorState,
+    cursor: number,
+    characters: string,
+): Pair | null => {
+    const charAt = (position: number): string =>
+        position < 0 ? "" : state.sliceDoc(position, position + 1);
+    let size = 0;
+    while (
+        isMarkerCharacter(charAt(cursor - size - 1)) &&
+        charAt(cursor - size - 1) === charAt(cursor + size)
+    ) {
+        size++;
+    }
+    if (size === 0) return null;
+    if (isMarkerCharacter(charAt(cursor - size - 1)) || isMarkerCharacter(charAt(cursor + size))) {
+        return null;
+    }
+    if (!isMirrored(charAt(cursor - size - 1), charAt(cursor + size))) return null;
+
+    // Walk the layers from the cursor outwards; a run of three stars holds bold and italic.
+    let inner = cursor;
+    while (inner > cursor - size) {
+        const char = charAt(inner - 1);
+        let group = 0;
+        while (inner - group > cursor - size && charAt(inner - group - 1) === char) group++;
+        const lengths =
+            char === "*" || char === "_" ? ({ 1: [1], 2: [2], 3: [1, 2] }[group] ?? []) : [group];
+        for (const length of lengths) {
+            if (char.repeat(length) === characters) {
+                const mirror = cursor + (cursor - inner);
+                return {
+                    open: { from: inner - length, to: inner },
+                    close: { from: mirror, to: mirror + length },
+                };
+            }
+        }
+        inner -= group;
+    }
+    return null;
+};
+
+const STYLE_NODES = new Set([
+    "Emphasis",
+    "StrongEmphasis",
+    "Strikethrough",
+    "Subscript",
+    "Superscript",
+    "InlineCode",
+]);
+
+/** The marker pair of a styled node, or null when the node isn't styled with these markers. */
+const stylePair = (state: EditorState, node: SyntaxNode, characters: string): Pair | null => {
+    if (!STYLE_NODES.has(node.name)) return null;
+    const open = node.firstChild;
+    const close = node.lastChild;
+    if (!open || !close || open.from === close.from) return null;
+    if (state.sliceDoc(open.from, open.to) !== characters) return null;
+    if (state.sliceDoc(close.from, close.to) !== characters) return null;
+    return { open: { from: open.from, to: open.to }, close: { from: close.from, to: close.to } };
+};
+
+/**
+ * Finds the parsed span styled with these markers that holds the selection: the innermost one
+ * that holds it as it is, else the innermost one that holds it moved past edge markers. A
+ * selection of a whole span then reads that span and not one nested just inside its markers.
+ */
+const findSyntaxPair = (
+    state: EditorState,
+    tree: Tree,
+    range: SelectionRange,
+    characters: string,
+): Pair | null => {
+    const positions = selectionVariants(state, range);
+    const found: { pair: Pair; rank: number; size: number }[] = [];
+    tree.iterate({
+        from: Math.min(...positions.map(([from]) => from)),
+        to: Math.max(...positions.map(([, to]) => to)),
+        enter: (ref) => {
+            const pair = stylePair(state, ref.node, characters);
+            if (!pair) return;
+            const rank = positions.findIndex(([from, to]) => ref.from <= from && to <= ref.to);
+            if (rank !== -1) found.push({ pair, rank: Math.min(rank, 1), size: ref.to - ref.from });
+        },
+    });
+    found.sort((a, b) => a.rank - b.rank || a.size - b.size);
+    return found[0]?.pair ?? null;
+};
+
+/**
+ * The selection, plus the selection moved past the marker characters at its edges. A cursor in
+ * front of `***foo***` stands in both the italic and the bold span.
+ */
+const selectionVariants = (state: EditorState, range: SelectionRange): [number, number][] => {
+    const charAt = (position: number): string => state.sliceDoc(position, position + 1);
+    const variants: [number, number][] = [[range.from, range.to]];
+    let from = range.from;
+    let to = range.to;
+    if (range.empty) {
+        while (isMarkerCharacter(charAt(to))) to++;
+        variants.push([to, to]);
+        while (from > 0 && isMarkerCharacter(charAt(from - 1))) from--;
+        variants.push([from, from]);
+        return variants;
+    }
+    while (from < to && isMarkerCharacter(charAt(from))) from++;
+    while (to > from && isMarkerCharacter(charAt(to - 1))) to--;
+    if (from < to) variants.push([from, to]);
+    return variants;
+};
+
+/**
+ * Matches markers the parser doesn't know (`==`) as the nearest pair around the selection on its
+ * line. The markers themselves count as inside, so `|==a==` reads as marked.
+ */
+const findTextPair = (
     state: EditorState,
     range: SelectionRange,
     characters: string,
-): BlockMatch | null => {
-    const { from: cursor, to } = range;
-    if (cursor !== to) return null;
-
-    const start = cursor - characters.length;
-    const end = cursor + characters.length;
-    if (start < 0 || end > state.doc.length) return null;
-    if (state.sliceDoc(start, cursor) !== characters || state.sliceDoc(cursor, end) !== characters)
-        return null;
-    if (isWordCharacter(state.sliceDoc(Math.max(0, start - 1), start))) return null;
-    if (isWordCharacter(state.sliceDoc(end, end + 1))) return null;
-
-    return { from: start, to: end, content: "" };
+): Pair | null => {
+    const line = state.doc.lineAt(range.from);
+    if (range.to > line.to) return null;
+    const text = line.text;
+    const length = characters.length;
+    const from = range.from - line.from;
+    const to = range.to - line.from;
+    let open = text.lastIndexOf(characters, from);
+    while (open !== -1) {
+        const close = text.indexOf(characters, Math.max(open + length, to - length));
+        const content = close === -1 ? "" : text.slice(open + length, close);
+        if (content !== "" && !/^\s|\s$/.test(content)) {
+            return {
+                open: { from: line.from + open, to: line.from + open + length },
+                close: { from: line.from + close, to: line.from + close + length },
+            };
+        }
+        open = open > 0 ? text.lastIndexOf(characters, open - 1) : -1;
+    }
+    return null;
 };
 
 /**
@@ -115,93 +299,18 @@ const isInsideEmptyPair = (state: EditorState, range: SelectionRange): boolean =
     return true;
 };
 
-/**
- * Detects whether a one-character marker sits inside a doubled pair of itself (`**foo**` for `*`),
- * where the single-character match is usually just the inner half of each doubled marker. A
- * tripled pair (`***foo***`) holds both styles, so it doesn't count.
- */
-const isInsideDoubledPair = (
-    state: EditorState,
-    range: SelectionRange,
-    character: string,
-    minimal: boolean,
-): boolean =>
-    findBlock(state, range, character.repeat(2), minimal) !== null &&
-    findBlock(state, range, character.repeat(3), minimal) === null;
-
-/**
- * Decides whether a match inside a doubled pair is a real pair of its own instead of half of the
- * doubled markers. A window match counts when neither of its markers touches another marker
- * character (`**a *x* b**`). An empty pair counts when the same non-marker character mirrors it
- * on both sides (`**~~**~~**`).
- */
-const isStandalonePair = (
-    state: EditorState,
-    match: BlockMatch,
-    character: string,
-    isEmptyPair: boolean,
-): boolean => {
-    const charAt = (position: number): string =>
-        position < 0 ? "" : state.sliceDoc(position, position + 1);
-
-    if (isEmptyPair) {
-        const before = charAt(match.from - 1);
-        const after = charAt(match.to);
-        return before !== "" && before === after && before !== character;
-    }
-
-    const touchesMarker = (position: number): boolean =>
-        charAt(position - 1) === character || charAt(position + 1) === character;
-    return !touchesMarker(match.from) && !touchesMarker(match.to - 1);
-};
-
-const findBlock = (
-    state: EditorState,
-    range: SelectionRange,
-    characters: string,
-    minimal: boolean,
-): BlockMatch | null => {
-    const expanded = matchWindow(state, range, characters, minimal);
-    const emptyPair = findEmptyPair(state, range, characters);
-    const candidates =
-        expanded && expanded.content !== ""
-            ? [
-                  { match: expanded, isEmptyPair: false },
-                  { match: emptyPair, isEmptyPair: true },
-              ]
-            : [
-                  { match: emptyPair, isEmptyPair: true },
-                  { match: expanded, isEmptyPair: false },
-              ];
-    const present = candidates.filter(
-        (candidate): candidate is { match: BlockMatch; isEmptyPair: boolean } =>
-            candidate.match !== null,
-    );
-    if (present.length === 0) return null;
-    if (characters.length !== 1 || !isInsideDoubledPair(state, range, characters, minimal)) {
-        return present[0]?.match ?? null;
-    }
-
-    const standalone = present.find(({ match, isEmptyPair }) =>
-        isStandalonePair(state, match, characters, isEmptyPair),
-    );
-    return standalone?.match ?? null;
-};
-
-const isBoundary = (char: string, minimal: boolean): boolean =>
-    char === "\n" || char === "\t" || (minimal && char === " ");
+const isBoundary = (char: string): boolean => char === "\n" || char === "\t" || char === " ";
 
 const expandSelection = (
     state: EditorState,
     range: SelectionRange,
     characters: string,
-    minimal: boolean,
 ): { from: number; to: number } => {
     let { from, to } = range;
 
     while (from >= 0) {
         const newText = state.sliceDoc(from, to);
-        if (isBoundary(newText[0] ?? "", minimal)) {
+        if (isBoundary(newText[0] ?? "")) {
             from++;
             break;
         }
@@ -218,7 +327,7 @@ const expandSelection = (
 
     while (to < state.doc.length) {
         const newText = state.sliceDoc(from, to);
-        if (isBoundary(newText.at(-1) ?? "", minimal)) {
+        if (isBoundary(newText.at(-1) ?? "")) {
             to--;
             break;
         }
