@@ -33,7 +33,7 @@ import {
     textPairs,
     type Tree,
 } from "./markdown-inline.js";
-import { findTarget, type Wrap, wrapTarget } from "./pair-target.js";
+import { findTarget, planWrap, type Wrap, wrapsRender, wrapTarget } from "./pair-target.js";
 
 export interface BlockMatch {
     from: number;
@@ -82,8 +82,9 @@ export const toggleBlock = (editor: EditorView, characters: string) => {
     const end = state.doc.lineAt(ranges.at(-1)?.to ?? 0).to;
     const tree = ensureSyntaxTree(state, end, 200) ?? syntaxTree(state);
     const reads = ranges.map((range) => readParts(state, tree, range, characters, true));
-    const plans = planRanges(state, tree, reads);
-    const changes = state.changes(planChanges(state, tree, plans.flat(), characters));
+    const solo = soloWraps(state, tree, characters);
+    const plans = planRanges(state, tree, reads, solo);
+    const changes = state.changes(planChanges(state, tree, plans.flat(), characters, solo));
     const map: PositionMap = (position, assoc = -1) => changes.mapPos(position, assoc);
     const selection = EditorSelection.create(
         ranges.map((range, index) =>
@@ -95,9 +96,56 @@ export const toggleBlock = (editor: EditorView, characters: string) => {
     editor.focus();
 };
 
+/** The new pairs a toggle's ranges would get on their own, each checked with one parse. */
+interface SoloWraps {
+    /** The pair a target gets when its range toggles alone (rule 7). */
+    wrapOf: (block: Span, target: Span) => Wrap;
+    /** Whether a pair parses with no other new pair in its block. */
+    rendersAlone: (block: Span, wrap: Wrap) => boolean;
+}
+
 /**
- * Plans the ranges. Ranges whose pairs or targets overlap or touch in one block form a group
- * (R2o), which toggles like the parts of one range: when every part sits in a pair, all of them come off; otherwise the parts
+ * Plans each target's pair as a toggle of its range alone would: the plain wrap when it parses on
+ * its own, else the wider one `wrapTarget` picks. A cache keeps each target to one plan.
+ */
+const soloWraps = (state: EditorState, tree: Tree, characters: string): SoloWraps => {
+    const wraps = new Map<string, Wrap>();
+    const holds = new Map<Wrap, boolean>();
+    const rendersAlone = (block: Span, wrap: Wrap): boolean => {
+        let alone = holds.get(wrap);
+        if (alone === undefined) {
+            alone =
+                wrap.from === wrap.to ||
+                (wrapsRender(state, block, [wrap], characters)[0] ?? false);
+            holds.set(wrap, alone);
+        }
+        return alone;
+    };
+    const wrapOf = (block: Span, target: Span): Wrap => {
+        const key = `${block.from}:${target.from}-${target.to}`;
+        let wrap = wraps.get(key);
+        if (!wrap) {
+            const plain = planWrap(state, tree, block, target, characters);
+            wrap = rendersAlone(block, plain)
+                ? plain
+                : wrapTarget(state, tree, block, target, characters);
+            wraps.set(key, wrap);
+        }
+        return wrap;
+    };
+    return { wrapOf, rendersAlone };
+};
+
+/** The text a new pair's insertions reach: its markers and its escapes. */
+const wrapSpan = (wrap: Wrap): Span => ({
+    from: Math.min(wrap.from, ...wrap.escapes),
+    to: Math.max(wrap.to, ...wrap.escapes),
+});
+
+/**
+ * Plans the ranges. Ranges whose changes on their own (the pair a range removes, or the new pair
+ * it would get) overlap or touch in one block form a group (R2o, R3m), which toggles like the
+ * parts of one range: when every part sits in a pair, all of them come off; otherwise the parts
  * without one get a new pair and the others stay. Code blocks give no parts, so such a range is
  * left alone.
  */
@@ -105,6 +153,7 @@ const planRanges = (
     state: EditorState,
     tree: Tree,
     reads: { part: Part; pair: Pair | null }[][],
+    solo: SoloWraps,
 ): Step[][] => {
     const plans = reads.map((read) =>
         read.map(({ part, pair }) => ({
@@ -122,9 +171,12 @@ const planRanges = (
     };
     const spans = plans.flatMap((steps, index) =>
         steps.map((step) => {
+            const block = step.part.block;
             const span = step.remove
                 ? { from: step.remove.open.from, to: step.remove.close.to }
-                : (step.target ?? step.part);
+                : block && step.target
+                  ? wrapSpan(solo.wrapOf(block, step.target))
+                  : (step.target ?? step.part);
             return { index, key: step.part.block?.from ?? -1, ...span };
         }),
     );
@@ -171,12 +223,16 @@ const readParts = (
 /**
  * The changes of every step. Pairs that several ranges remove go once, and targets in one block
  * that overlap or touch get one pair around their union, so ranges never double the markers.
+ * Each target gets the pair its range would get alone (rule 7); then each block is parsed once
+ * with every new pair in place, and a pair that holds alone but not next to another range's pair
+ * joins that range's target (R3m).
  */
 const planChanges = (
     state: EditorState,
     tree: Tree,
     steps: Step[],
     characters: string,
+    solo: SoloWraps,
 ): ChangeSpec[] => {
     let adds = steps
         .filter((step) => !step.remove && !step.keep)
@@ -186,27 +242,60 @@ const planChanges = (
         }));
     for (let round = 0; round < 4; round++) {
         adds = joinTargets(adds);
-        for (const add of adds) {
-            const { block } = add.steps[0]?.part ?? { block: null };
-            // Outside a block, or empty, a target keeps its text as it is.
-            const wrap =
-                block && add.target.from < add.target.to
-                    ? wrapTarget(state, tree, block, add.target, characters)
-                    : { ...add.target, marker: characters, pad: false, merged: [], escapes: [] };
-            for (const step of add.steps) step.add = wrap;
+        // Outside a block, a target keeps its text as it is.
+        const wraps: Wrap[] = adds.map((add) => ({
+            ...add.target,
+            marker: characters,
+            pad: false,
+            merged: [],
+            escapes: [],
+        }));
+        let joined = false;
+        for (const [key, indexes] of groupByBlock(adds)) {
+            const block = adds[indexes[0] ?? 0]?.steps[0]?.part.block;
+            if (!block || key < 0) continue;
+            const targetOf = (index: number): Span => adds[index]?.target ?? { from: 0, to: 0 };
+            for (const index of indexes) wraps[index] = solo.wrapOf(block, targetOf(index));
+            if (indexes.length === 1) continue;
+            const together = wrapsRender(
+                state,
+                block,
+                indexes.map((index) => wraps[index] as Wrap),
+                characters,
+            );
+            indexes.forEach((index, at) => {
+                const wrap = wraps[index];
+                if (together[at] || !wrap || wrap.from === wrap.to) return;
+                if (!solo.rendersAlone(block, wrap)) return;
+                // It holds alone, so another range's pair interferes: join the nearest one.
+                const others = indexes.filter((other) => other !== index);
+                const near = others.sort(
+                    (a, b) => gap(adds[a]?.target, wrap) - gap(adds[b]?.target, wrap),
+                )[0];
+                const add = adds[index];
+                const other = near === undefined ? undefined : adds[near];
+                if (!add || !other) return;
+                add.target = {
+                    from: Math.min(add.target.from, wrap.from, other.target.from),
+                    to: Math.max(add.target.to, wrap.to, other.target.to),
+                };
+                other.target = add.target;
+                joined = true;
+            });
         }
-        const wraps = adds.map((add) => {
-            const wrap = add.steps[0]?.add;
-            const target = wrap
-                ? {
-                      from: Math.min(wrap.from, ...wrap.escapes),
-                      to: Math.max(wrap.to, ...wrap.escapes),
-                  }
-                : add.target;
-            return { steps: add.steps, target };
+        adds.forEach((add, index) => {
+            for (const step of add.steps) step.add = wraps[index] ?? null;
         });
-        if (joinTargets(wraps).length === wraps.length) break;
-        adds = wraps;
+        const spans = adds.map((add, index) => ({
+            steps: add.steps,
+            target: wraps[index] ?? add.target,
+        }));
+        if (!joined && joinTargets(spans).length === spans.length) break;
+        if (!joined)
+            adds = spans.map(({ steps, target }) => ({
+                steps,
+                target: { from: target.from, to: target.to },
+            }));
     }
 
     const specs = new Map<string, ChangeSpec>();
@@ -244,6 +333,20 @@ const planChanges = (
     }
     return [...specs.values(), ...inserts];
 };
+
+/** The indexes of the adds per block, by the block's start (-1 for none). */
+const groupByBlock = (adds: { steps: Step[] }[]): Map<number, number[]> => {
+    const groups = new Map<number, number[]>();
+    adds.forEach((add, index) => {
+        const key = add.steps[0]?.part.block?.from ?? -1;
+        groups.set(key, [...(groups.get(key) ?? []), index]);
+    });
+    return groups;
+};
+
+/** The distance between two spans; 0 when they overlap or touch. */
+const gap = (a: Span | undefined, b: Span): number =>
+    a ? Math.max(0, a.from - b.to, b.from - a.to) : Number.MAX_SAFE_INTEGER;
 
 /**
  * The text a pair's removal deletes: its markers, and for code the space inside each marker that

@@ -2544,3 +2544,132 @@ describe("custom markers", () => {
         },
     );
 });
+
+describe("ranges whose changes interact", () => {
+    it.each<[string, string, [number, number][], string, string, number[][]]>([
+        [
+            "a code-span backtick and an entity beside two cursors",
+            "`--&amp;",
+            [
+                [2, 2],
+                [5, 5],
+                [6, 8],
+            ],
+            "~~",
+            "`-~~-&amp;~~",
+            [[2, 12]],
+        ],
+        [
+            "two cursors and a selected underscore next to a backtick",
+            "a&amp;-_`_ ",
+            [
+                [1, 1],
+                [2, 2],
+                [9, 10],
+            ],
+            "_",
+            "_a&amp;_-_`_ ",
+            [
+                [0, 8],
+                [9, 12],
+            ],
+        ],
+        [
+            "a cursor in a tag and a selected dash join into one pair",
+            "**</b>.-_ ",
+            [
+                [3, 3],
+                [7, 8],
+            ],
+            "*",
+            "***</b>.-*_ ",
+            [[2, 10]],
+        ],
+        [
+            "a cursor in a word and a selected dash join into one italic pair",
+            "**def() )- _)",
+            [
+                [4, 4],
+                [9, 10],
+            ],
+            "*",
+            "***def() )-* _)",
+            [[2, 12]],
+        ],
+        [
+            "a cursor and a selected dash join into one pair with escaped underscores",
+            "__def() )-_)",
+            [
+                [4, 4],
+                [9, 10],
+            ],
+            "__",
+            "\\_\\___def() )-\\_)__",
+            [[4, 19]],
+        ],
+        [
+            "the same after other text before the pair",
+            "x __ab cd) )-_)",
+            [
+                [5, 5],
+                [12, 13],
+            ],
+            "__",
+            "x \\_\\___ab cd) )-\\_)__",
+            [[6, 22]],
+        ],
+        [
+            "ranges that do not interact keep their own pairs",
+            "a b",
+            [
+                [0, 0],
+                [2, 2],
+            ],
+            "**",
+            "**a** **b**",
+            [
+                [0, 5],
+                [6, 11],
+            ],
+        ],
+    ])(
+        "must plan each range as alone and join pairs that interfere (%s)",
+        (_name, document, ranges, style, expectedDoc, expectedRanges) => {
+            expect.assertions(3);
+
+            const editor = getMultiEditor(document, ranges);
+            expect(checkBlock(editor, style)).toBeNull();
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
+                expectedRanges,
+            );
+        },
+    );
+
+    it.each<[string, string, number, string, string, number, number]>([
+        ["a cursor after a word", "a b", 1, "*", "*a* b", 0, 3],
+        ["a cursor at the end after a space", "hello ", 6, "*", "hello **", 7, 7],
+        [
+            "a cursor in a table cell",
+            "| a | b |\n| - | - |\n| cell | x |",
+            22,
+            "**",
+            "| a | b |\n| - | - |\n| **cell** | x |",
+            22,
+            30,
+        ],
+    ])(
+        "must keep a single range's result (%s)",
+        (_name, document, cursor, style, expectedDoc, from, to) => {
+            expect.assertions(4);
+
+            const editor = getEditor(document, { anchor: cursor });
+            expect(checkBlock(editor, style)).toBeNull();
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.main.from).toBe(from);
+            expect(editor.state.selection.main.to).toBe(to);
+        },
+    );
+});
