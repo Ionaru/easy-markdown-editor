@@ -30,6 +30,7 @@ import {
     nestableContent,
     NODE_STYLES,
     type Pair,
+    parsedVariant,
     type Span,
     STYLE_NODES,
     styleOf,
@@ -339,10 +340,13 @@ export const planWrap = (
     characters: string,
     escape = false,
 ): Wrap => {
-    const target =
-        isMarkdownMarker(characters) && requested.from < requested.to
+    const markdown = isMarkdownMarker(characters);
+    let target = requested;
+    if (requested.from < requested.to) {
+        target = markdown
             ? widenOverSameStyle(state, tree, requested, characters)
-            : requested;
+            : widenOverTextPairs(state, tree, block, requested, characters);
+    }
     const wrap = {
         ...target,
         marker: characters,
@@ -351,8 +355,9 @@ export const planWrap = (
         escapes: [] as number[],
     };
     if (target.from === target.to) return wrap;
-    if (!isMarkdownMarker(characters)) {
-        // Marker text pairs inside the target merge too (`==a== b` + `==` gives `==a b==`).
+    if (!markdown) {
+        // Marker text pairs inside the target merge too (`==a== b` + `==` gives `==a b==`), and
+        // so do the parsed spans the marker reads as its own (`~~a~~ b` + `~`, R4g).
         const length = characters.length;
         for (const [open, close] of textPairs(state, tree, block, characters)) {
             if (open < target.from || target.to < close + length) continue;
@@ -360,6 +365,17 @@ export const planWrap = (
                 open: { from: open, to: open + length },
                 close: { from: close, to: close + length },
             });
+        }
+        const variant = parsedVariant(characters);
+        if (variant) {
+            wrap.merged.push(
+                ...innerPairs(state, tree, target, variant).filter(
+                    (pair) =>
+                        state.sliceDoc(pair.open.from, pair.open.to) === variant &&
+                        !uncoversBlock(state, block, target, pair),
+                ),
+            );
+            wrap.merged.sort((a, b) => a.open.from - b.open.from);
         }
         return wrap;
     }
@@ -510,6 +526,38 @@ const widenOverSameStyle = (
     const before = neighbour(target.from, -1);
     const after = neighbour(target.to, 1);
     return { from: before?.from ?? target.from, to: after?.to ?? target.to };
+};
+
+/**
+ * Widens a target over the pairs of marker text it cuts, as over a styled span (rule 6, R4h):
+ * `x ==a` in `x ==a y== z` + `==` becomes `x ==a y==`, whose pair then merges. A target inside a
+ * pair's text stays.
+ */
+const widenOverTextPairs = (
+    state: EditorState,
+    tree: Tree,
+    block: Span,
+    target: Span,
+    characters: string,
+): Span => {
+    const pairs = textPairs(state, tree, block, characters);
+    const length = characters.length;
+    let { from, to } = target;
+    for (;;) {
+        let changed = false;
+        for (const [open, close] of pairs) {
+            const end = close + length;
+            if (to <= open || end <= from) continue;
+            if (from <= open && end <= to) continue;
+            if (open + length <= from && to <= close) continue;
+            from = Math.min(from, open);
+            to = Math.max(to, end);
+            changed = true;
+        }
+        if (!changed) return { from, to };
+        // What the wider target now cuts widens it too.
+        ({ from, to } = widenToAtom(state, tree, block, { from, to }));
+    }
 };
 
 /** The innermost span a new pair must not cut that holds a position. */

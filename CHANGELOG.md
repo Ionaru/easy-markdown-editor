@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons putting the pair in front of the block markers of a table in a quote or list item, such as `****> | c | d |` with the cursor at the start of a quoted table row, and after a list marker whose text starts on the next line instead of around that text. The cursor now acts in the row's first cell, and in the list item's text.
 - Toolbar style buttons wrapping only the closing bracket of a task box written without a trailing space: Bold after `- [ ]` gave `- [ **]**`, which the editor reads as a link rather than bold, so a second click added more stars. The pair now goes around the whole box, `- **[ ]**`.
 - Toolbar style buttons with several cursors among stray markers adding pairs that render nothing: with cursors and selections in `b  *-)é`, Italic gave `b _ *-)é_`, and with five ranges in `2*b*u a~~*a** x*~x` Strikethrough left pairs that didn't render. Pairs that interfere now join into one target that is widened like a selection, until every cursor reads the style and a second click removes it.
+- Toolbar buttons for custom markers misreading or crossing pairs: with `~` configured for strikethrough, a `~~b~~` span didn't show as struck through and clicking gave `~~~b~~~`, and selecting `x ==a` in `x ==a y== z` with an `==` button gave `==x ==a== y== z`. A configured `~` now also reads `~~` spans, and a custom marker's new pair widens over a pair it would cut and merges it.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

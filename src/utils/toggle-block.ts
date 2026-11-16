@@ -36,6 +36,7 @@ import {
     nestableContent,
     NODE_STYLES,
     type Pair,
+    parsedVariant,
     type Span,
     STYLE_NODES,
     styleOf,
@@ -488,11 +489,16 @@ const breaking = (
  * that join a mirrored run of their character must leave a group of at most three, and tildes one
  * of two: a cursor in the middle of `********` gets no italic pair, since 5 + 5 stars never read.
  * Stars after a bare bullet's star must not make the line a thematic break (`*` + `**` gives
- * `*****`), which reads as one (R3i).
+ * `*****`), which reads as one (R3i). Configured marker text must not touch its own characters,
+ * which would make a longer run, literal text (R3k: `=` + `==` gives `=====`).
  */
 const emptyPairReads = (state: EditorState, at: number, characters: string): boolean => {
+    if (!isMarkdownMarker(characters)) {
+        const own = (char: string) => char !== "" && characters.includes(char);
+        return !own(charBefore(state, at)) && !own(charAfter(state, at));
+    }
     const char = characters[0] ?? "";
-    if (!/^[*_~]$/.test(char) || !isMarkdownMarker(characters)) return true;
+    if (!/^[*_~]$/.test(char)) return true;
     let run = 0;
     while (charAt(state, at - run - 1) === char && charAt(state, at + run) === char) run++;
     const line = state.doc.lineAt(at);
@@ -746,11 +752,17 @@ const stepResult = (step: Step, map: PositionMap, characters: string): Span => {
     return { from: map(part.from), to: map(part.to) };
 };
 
-const findPair = (state: EditorState, tree: Tree, part: Part, characters: string): Pair | null =>
-    (part.from === part.to ? findEmptyPair(state, tree, part.from, characters) : null) ??
-    (isMarkdownMarker(characters)
-        ? findSyntaxPair(state, tree, part, characters)
-        : findTextPair(state, tree, part, characters));
+const findPair = (state: EditorState, tree: Tree, part: Part, characters: string): Pair | null => {
+    const empty = part.from === part.to ? findEmptyPair(state, tree, part.from, characters) : null;
+    if (empty) return empty;
+    if (isMarkdownMarker(characters)) return findSyntaxPair(state, tree, part, characters);
+    const text = findTextPair(state, tree, part, characters);
+    // Strikethrough configured as `~` also reads `~~` spans (R4g); the innermost pair wins.
+    const variant = parsedVariant(characters);
+    const parsed = variant ? findSyntaxPair(state, tree, part, variant, true) : null;
+    if (!text || !parsed) return text ?? parsed;
+    return parsed.close.to - parsed.open.from < text.close.to - text.open.from ? parsed : text;
+};
 
 /**
  * Reads the run of marker characters around a collapsed cursor as nested empty pairs, as the
@@ -861,13 +873,15 @@ const findEmptyTextPair = (state: EditorState, cursor: number, characters: strin
  * Finds the parsed span styled with these markers that holds the part: the innermost one that
  * holds it as it is, else the innermost one that holds it moved past edge markers. A selection
  * of a whole span then reads that span and not one nested just inside its markers. Only the
- * ancestors of the part's start can hold it, so the cost doesn't grow with the selection.
+ * ancestors of the part's start can hold it, so the cost doesn't grow with the selection. With
+ * `exact`, only spans whose markers are these characters count (`~~`, not Lezer's `~` subscript).
  */
 const findSyntaxPair = (
     state: EditorState,
     tree: Tree,
     part: Part,
     characters: string,
+    exact = false,
 ): Pair | null => {
     let best: { pair: Pair; rank: number; size: number } | null = null;
     const variants = selectionVariants(state, part);
@@ -884,6 +898,7 @@ const findSyntaxPair = (
                 const size = node.to - node.from;
                 if (
                     pair &&
+                    (!exact || state.sliceDoc(pair.open.from, pair.open.to) === characters) &&
                     (!best || rank < best.rank || (rank === best.rank && size < best.size))
                 ) {
                     best = { pair, rank, size };

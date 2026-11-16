@@ -73,6 +73,13 @@ export const styleOf = (marker: string): string | null => {
 };
 
 /**
+ * The Markdown marker whose spans a configured marker the parser doesn't know reads as its own
+ * style: strikethrough configured as `~` reads `~~` spans too (R4g).
+ */
+export const parsedVariant = (characters: string): string | null =>
+    characters === "~" ? "~~" : null;
+
+/**
  * The style of each styled node. The preview renders a single-tilde span (Lezer's subscript) as
  * strikethrough (R2h); superscript isn't a toolbar style.
  */

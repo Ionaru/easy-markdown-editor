@@ -3999,3 +3999,265 @@ describe("joined targets of several ranges", () => {
         expect([from, to]).toEqual([7, 13]);
     });
 });
+
+describe("configured and custom markers", () => {
+    it.each<
+        [
+            string,
+            string,
+            [number, number],
+            string,
+            [number, number] | null,
+            string,
+            [number, number],
+            boolean,
+            string,
+        ]
+    >([
+        [
+            "a ~~b~~ span read by a configured ~ (cursor)",
+            "a ~~b~~ c",
+            [5, 5],
+            "~",
+            [2, 7],
+            "a b c",
+            [3, 3],
+            false,
+            "a ~b~ c",
+        ],
+        [
+            "a ~~b~~ span read by a configured ~ (selection)",
+            "a ~~b~~ c",
+            [2, 7],
+            "~",
+            [2, 7],
+            "a b c",
+            [2, 3],
+            false,
+            "a ~b~ c",
+        ],
+        [
+            "a ~~b~~ span inside a ~ pair",
+            "~a ~~b~~ c~",
+            [6, 6],
+            "~",
+            [3, 8],
+            "~a b c~",
+            [4, 4],
+            true,
+            "a b c",
+        ],
+        [
+            "a ~b~ span inside a ~~ pair",
+            "~~a ~b~ c~~",
+            [6, 6],
+            "~",
+            [4, 7],
+            "~~a b c~~",
+            [5, 5],
+            true,
+            "a b c",
+        ],
+        [
+            "a ~~ span merged into a new ~ pair",
+            "~~a~~ b",
+            [0, 7],
+            "~",
+            null,
+            "~a b~",
+            [0, 5],
+            true,
+            "a b",
+        ],
+        [
+            "a ~~ span and a ~ pair merged into a new ~ pair",
+            "x ~~a~~ b ~c~ d",
+            [0, 15],
+            "~",
+            null,
+            "~x a b c d~",
+            [0, 11],
+            true,
+            "x a b c d",
+        ],
+        [
+            "a custom pair cut at its start",
+            "x ==a y== z",
+            [0, 5],
+            "==",
+            null,
+            "==x a y== z",
+            [0, 9],
+            true,
+            "x a y z",
+        ],
+        [
+            "a custom pair cut at its end",
+            "x ==a y== z w",
+            [6, 11],
+            "==",
+            null,
+            "x ==a y z== w",
+            [2, 11],
+            true,
+            "x a y z w",
+        ],
+        [
+            "a custom pair cut next to a parsed span",
+            "p ==a **b== c** d",
+            [0, 5],
+            "==",
+            null,
+            "==p a **b c**== d",
+            [0, 15],
+            true,
+            "p a **b c** d",
+        ],
+        [
+            "a custom ^ pair cut at its start",
+            "x ^a y^ z",
+            [0, 3],
+            "^",
+            null,
+            "^x a y^ z",
+            [0, 7],
+            true,
+            "x a y z",
+        ],
+    ])(
+        "must widen and read %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            expectedCheck,
+            expectedDocument,
+            expectedRange,
+            expectedActive,
+            expectedAgain,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            const { from, to } = editor.state.selection.main;
+            expect([from, to]).toEqual(expectedRange);
+            if (expectedActive) {
+                expect(checkBlock(editor, style)).not.toBeNull();
+            } else {
+                expect(checkBlock(editor, style)).toBeNull();
+            }
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
+        },
+    );
+
+    it("must insert nothing for an empty == pair next to a single =", () => {
+        expect.assertions(3);
+
+        const editor = getEditor("a == b", { anchor: 3 });
+        expect(checkBlock(editor, "==")).toBeNull();
+
+        toggleBlock(editor, "==");
+        expect(editor.state.doc.toString()).toBe("a == b");
+        const { from, to } = editor.state.selection.main;
+        expect([from, to]).toEqual([3, 3]);
+    });
+
+    it.each<
+        [
+            string,
+            string,
+            [number, number],
+            string,
+            [number, number] | null,
+            string,
+            [number, number],
+            boolean,
+            string,
+        ]
+    >([
+        [
+            "a ~b~ pair with a configured ~",
+            "a ~b~ c",
+            [3, 3],
+            "~",
+            [2, 5],
+            "a b c",
+            [2, 2],
+            false,
+            "a ~b~ c",
+        ],
+        [
+            "a ~~b~~ span inside code with a configured ~",
+            "`~~b~~` c",
+            [3, 3],
+            "~",
+            null,
+            "~`~~b~~`~ c",
+            [0, 9],
+            true,
+            "`~~b~~` c",
+        ],
+        [
+            "two custom pairs with a selection across both",
+            "p ==a== q ==b== r",
+            [5, 13],
+            "==",
+            null,
+            "p ==a q b== r",
+            [2, 11],
+            true,
+            "p a q b r",
+        ],
+        [
+            "an empty custom pair between spaces",
+            "a  b",
+            [2, 2],
+            "==",
+            null,
+            "a ==== b",
+            [4, 4],
+            true,
+            "a  b",
+        ],
+    ])(
+        "must not change %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            expectedCheck,
+            expectedDocument,
+            expectedRange,
+            expectedActive,
+            expectedAgain,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            const { from, to } = editor.state.selection.main;
+            expect([from, to]).toEqual(expectedRange);
+            if (expectedActive) {
+                expect(checkBlock(editor, style)).not.toBeNull();
+            } else {
+                expect(checkBlock(editor, style)).toBeNull();
+            }
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
+        },
+    );
+});
