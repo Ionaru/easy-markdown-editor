@@ -2002,3 +2002,211 @@ describe("marker forms and code spans", () => {
         },
     );
 });
+
+describe("words and inline atoms", () => {
+    it.each<
+        [
+            string,
+            string,
+            number,
+            number | undefined,
+            string,
+            [number, number] | null,
+            string,
+            number,
+            number,
+        ]
+    >([
+        [
+            "end of a word with a backslash escape",
+            "a snake\\_case",
+            13,
+            undefined,
+            "**",
+            null,
+            "a **snake\\_case**",
+            2,
+            17,
+        ],
+        [
+            "middle of a word with a backslash escape",
+            "a snake\\_case b",
+            11,
+            undefined,
+            "**",
+            null,
+            "a **snake\\_case** b",
+            2,
+            17,
+        ],
+        [
+            "digits joined by a comma",
+            "costs 3,50 eur",
+            9,
+            undefined,
+            "**",
+            null,
+            "costs **3,50** eur",
+            6,
+            14,
+        ],
+        [
+            "italic on a word with a backslash escape",
+            "a snake\\_case b",
+            13,
+            undefined,
+            "*",
+            null,
+            "a *snake\\_case* b",
+            2,
+            15,
+        ],
+        [
+            "italic on a word with an escaped star",
+            "x 2\\*3 y",
+            6,
+            undefined,
+            "*",
+            null,
+            "x *2\\*3* y",
+            2,
+            8,
+        ],
+        [
+            "bare URL",
+            "go https://a.com now",
+            4,
+            undefined,
+            "**",
+            null,
+            "go **https://a.com** now",
+            3,
+            20,
+        ],
+        [
+            "bare email",
+            "mail me@example.com now",
+            12,
+            undefined,
+            "**",
+            null,
+            "mail **me@example.com** now",
+            5,
+            23,
+        ],
+        [
+            "inline HTML comment",
+            "a <!-- note --> b",
+            8,
+            undefined,
+            "**",
+            null,
+            "a **<!-- note -->** b",
+            2,
+            19,
+        ],
+        ["emoji shortcode", "a :smile: e", 4, undefined, "**", null, "a **:smile:** e", 2, 13],
+        [
+            "URL in a link text",
+            "[http://x.y](u)",
+            11,
+            undefined,
+            "*",
+            null,
+            "[*http://x.y*](u)",
+            1,
+            13,
+        ],
+        [
+            "word with combining marks in Devanagari",
+            "हिन्दी",
+            2,
+            undefined,
+            "**",
+            null,
+            "**हिन्दी**",
+            0,
+            10,
+        ],
+        [
+            "selection ending before a combining mark",
+            "Han̈sel und",
+            0,
+            3,
+            "**",
+            null,
+            "**Han̈sel** und",
+            0,
+            11,
+        ],
+        [
+            "astral characters after a bracket",
+            "(\u{20000}\u{20001})",
+            1,
+            undefined,
+            "**",
+            null,
+            "(**\u{20000}\u{20001}**)",
+            1,
+            9,
+        ],
+        [
+            "trailing backslash stays outside the pair",
+            "foo\\\nbar",
+            4,
+            undefined,
+            "*",
+            null,
+            "*foo*\\\nbar",
+            0,
+            5,
+        ],
+    ])(
+        "must wrap the whole word or atom (%s)",
+        (_name, document, anchor, head, style, expectedCheck, expectedDoc, from, to) => {
+            expect.assertions(4);
+
+            const editor = getEditor(document, { anchor, head });
+            const result = checkBlock(editor, style);
+            expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.main.from).toBe(from);
+            expect(editor.state.selection.main.to).toBe(to);
+        },
+    );
+
+    it.each<
+        [string, string, [number, number][], string, [number, number] | null, string, number[][]]
+    >([
+        [
+            "cursors in two words",
+            "a b",
+            [
+                [0, 0],
+                [2, 2],
+            ],
+            "**",
+            null,
+            "**a** **b**",
+            [
+                [0, 5],
+                [6, 11],
+            ],
+        ],
+    ])(
+        "must keep wrapping several ranges (%s)",
+        (_name, document, ranges, style, expectedCheck, expectedDoc, expectedRanges) => {
+            expect.assertions(3);
+
+            const editor = getMultiEditor(document, ranges);
+            const result = checkBlock(editor, style);
+            expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
+                expectedRanges,
+            );
+        },
+    );
+});

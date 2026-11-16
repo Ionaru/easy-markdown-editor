@@ -10,6 +10,7 @@ import { EditorState } from "@codemirror/state";
 import { lineContentStart, type Part, trimPart } from "./markdown-blocks.js";
 import {
     atomAround,
+    backslashesBefore,
     charAfter,
     charAt,
     charBefore,
@@ -36,8 +37,13 @@ export interface Wrap extends Span {
     merged: Pair[];
 }
 
-/** Letters and digits, joined by runs of `_ ' - . ’` that have a letter or digit on both sides. */
-const WORD = /[\p{L}\p{N}]+(?:[_'’.-]+[\p{L}\p{N}]+)*/gu;
+const WORD_PART = "[\\p{L}\\p{N}\\p{M}\\u200c\\u200d]+";
+
+/** A joiner run: `_ ' - . ’` and backslash escapes, or `,` `:` between digits (R3l). */
+const JOINER = "(?:(?:[_'’.-]|\\\\[!-/:-@[-`{-~])+|(?<=\\p{N})[,:](?=\\p{N}))";
+
+/** Word characters, joined by joiner runs that have a word character on both sides. */
+const WORD = new RegExp(`${WORD_PART}(?:${JOINER}${WORD_PART})*`, "gu");
 
 /** The words of a block on the line that holds a position. */
 const wordsAround = (state: EditorState, block: Span, position: number): Span[] => {
@@ -64,7 +70,11 @@ export const findTarget = (state: EditorState, tree: Tree, part: Part): Span => 
             (word) => word.from < from && from < word.to,
         );
         const last = wordsAround(state, block, to).find((word) => word.from < to && to < word.to);
-        return widenToAtom(state, tree, block, { from: first?.from ?? from, to: last?.to ?? to });
+        const target = { from: first?.from ?? from, to: last?.to ?? to };
+        const wide = trimBackslash(state, widenToAtom(state, tree, block, target));
+        // A selection of only a backslash wraps like a cursor at its start.
+        if (wide.from < wide.to) return wide;
+        return findTarget(state, tree, { from: part.from, to: part.from, block });
     }
 
     // A code span of only markers is the toolbar's empty code pair with others nested in it.
@@ -83,23 +93,43 @@ export const findTarget = (state: EditorState, tree: Tree, part: Part): Span => 
     return widenToToken(state, tree, block, { from: cursor, to: cursor });
 };
 
+/**
+ * Keeps backslashes from escaping the new markers: a trailing backslash (a hard break or an
+ * escape) stays outside the target, and a backslash just before it goes inside.
+ */
+const trimBackslash = (state: EditorState, target: Span): Span => {
+    let { from, to } = target;
+    if (backslashesBefore(state, from, 0) % 2 === 1) from--;
+    while (to > from && backslashesBefore(state, to, from) % 2 === 1) {
+        to--;
+        while (to > from && isSpace(charAt(state, to - 1))) to--;
+    }
+    return { from, to };
+};
+
 /** Spans a new pair must not cut through, or the markup around it breaks. */
 const UNSPLITTABLE_NODES = new Set([
     ...STYLE_NODES,
     "Link",
     "Image",
     "Autolink",
+    "URL",
     "HTMLTag",
+    "Comment",
     "Entity",
+    "Emoji",
+    "Escape",
 ]);
 
 /** Parts of a link that hold no styled text: wrapping there widens to the whole link. */
 const LINK_PARTS = new Set(["URL", "LinkTitle", "LinkLabel"]);
 
-/** The link or image a destination, title or label belongs to. */
+/** The link or image a destination, title or label belongs to; a URL in the link text is none. */
 const linkOfPart = (node: SyntaxNode): SyntaxNode | null => {
     const link = node.parent;
-    return LINK_PARTS.has(node.name) && link && /^(Link|Image)$/.test(link.name) ? link : null;
+    if (!LINK_PARTS.has(node.name) || !link || !/^(Link|Image)$/.test(link.name)) return null;
+    const text = nestableContent(link);
+    return text && text.from <= node.from && node.to <= text.to ? null : link;
 };
 
 /**
@@ -152,8 +182,9 @@ const htmlElement = (state: EditorState, tree: Tree, block: Span, tag: SyntaxNod
 };
 
 /**
- * Widens a target until it cuts through no styled span, link, code span, autolink, HTML tag (or
- * element, when its other tag is on the same line), entity or image. Taking a span's marker without the whole span counts as cutting it, and so does
+ * Widens a target until it cuts through no styled span, link, code span, autolink, URL, HTML
+ * tag (or element, when its other tag is on the same line), comment, entity, emoji, image or
+ * escape. Taking a span's marker without the whole span counts as cutting it, and so does
  * splitting a run of one marker character, which CommonMark reads as a whole.
  */
 const widenToAtom = (state: EditorState, tree: Tree, block: Span, target: Span): Span => {
@@ -225,7 +256,8 @@ const isAtEmptyPoint = (state: EditorState, cursor: number): boolean => {
  * doesn't parse, the target first takes in the span whose markers its new markers would touch,
  * since CommonMark reads touching markers of one character as one run (italic on the code in
  * `` **a**`b` `` gives `` ***a**`b`* ``), then grows to the whitespace-delimited token (`*(*a)`
- * can't parse, `*(a)*` can). At each step, pairs of the same style inside the target make way for
+ * can't parse, `*(a)*` can), and when unmatched markers in the token break that, only over the
+ * letters that touch it. At each step, pairs of the same style inside the target make way for
  * the new one when nesting can't parse, since it already gives their text the style
  * (`~~(~~*a*~~)~~` becomes `~~(*a*)~~`). Markers the parser doesn't know go around the target.
  */
@@ -241,6 +273,7 @@ export const wrapTarget = (
         () => target,
         () => widenOverNeighbours(state, tree, block, target, characters),
         () => widenToToken(state, tree, block, target),
+        () => widenOverWords(state, tree, block, target),
     ];
     for (const next of options) {
         const option = next();
@@ -299,6 +332,21 @@ const widenOverNeighbours = (
 };
 
 /**
+ * Widens the target over the letters and digits that touch its edges: a marker between
+ * punctuation and a letter can't open or close (`foo*(bar*)`), one before the letter can. The
+ * parser reads characters outside the BMP (emoji) as letters there too.
+ */
+const widenOverWords = (state: EditorState, tree: Tree, block: Span, target: Span): Span => {
+    const wordLike = (char: string) => isWordCharacter(char) || char.length === 2;
+    let { from, to } = target;
+    while (from > block.from && wordLike(charBefore(state, from))) {
+        from -= charBefore(state, from).length;
+    }
+    while (to < block.to && wordLike(charAfter(state, to))) to += charAfter(state, to).length;
+    return trimBackslash(state, widenToAtom(state, tree, block, { from, to }));
+};
+
+/**
  * Widens the target to the whitespace-delimited text around it in its block. A pair that starts
  * or ends on punctuation next to a letter (`*(*a)`) can't parse, but one around the whole token
  * can.
@@ -309,7 +357,7 @@ const widenToToken = (state: EditorState, tree: Tree, block: Span, target: Span)
     const end = Math.min(block.to, state.doc.lineAt(to).to);
     while (from > start && !isSpace(charAt(state, from - 1))) from--;
     while (to < end && !isSpace(charAt(state, to))) to++;
-    return widenToAtom(state, tree, block, { from, to });
+    return trimBackslash(state, widenToAtom(state, tree, block, { from, to }));
 };
 
 /**

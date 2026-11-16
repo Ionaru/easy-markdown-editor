@@ -26,8 +26,8 @@ const MARKER_CHARACTERS = new Set(["*", "_", "~", "`", "^"]);
 
 export const isMarkerCharacter = (char: string): boolean => MARKER_CHARACTERS.has(char);
 
-/** Letters and digits. */
-const WORD_CHARACTER = /[\p{L}\p{N}]/u;
+/** Letters, digits and combining marks, plus the joiners that keep a script's word together. */
+const WORD_CHARACTER = /[\p{L}\p{N}\p{M}\u200c\u200d]/u;
 
 export const isWordCharacter = (char: string): boolean => WORD_CHARACTER.test(char);
 
@@ -41,10 +41,16 @@ export const isMarkerText = (text: string): boolean => text.split("").every(isMa
 export const charAt = (state: EditorState, position: number): string =>
     position < 0 ? "" : state.sliceDoc(position, position + 1);
 
-export const charBefore = (state: EditorState, position: number): string =>
-    charAt(state, position - 1);
+/** The code point that ends at a position, so a letter outside the BMP counts as one. */
+export const charBefore = (state: EditorState, position: number): string => {
+    const text = state.sliceDoc(Math.max(0, position - 2), position);
+    return /^[\ud800-\udbff][\udc00-\udfff]$/.test(text) ? text : text.slice(-1);
+};
 
-export const charAfter = (state: EditorState, position: number): string => charAt(state, position);
+export const charAfter = (state: EditorState, position: number): string => {
+    const text = state.sliceDoc(position, position + 2);
+    return /^[\ud800-\udbff][\udc00-\udfff]$/.test(text) ? text : text.slice(0, 1);
+};
 
 /** Markers the parser knows as inline styles. Others are matched as plain text. */
 export const isMarkdownMarker = (characters: string): boolean => styleOf(characters) !== null;
@@ -107,19 +113,30 @@ export const stylePair = (
     return { open: { from: open.from, to: open.to }, close: { from: close.from, to: close.to } };
 };
 
+/** The length of the run of backslashes that ends at a position. */
+export const backslashesBefore = (state: EditorState, position: number, limit: number): number => {
+    let run = 0;
+    while (position - run > limit && charAt(state, position - run - 1) === "\\") run++;
+    return run;
+};
+
 /** Nodes whose text is literal, so a cursor inside one wraps it whole. */
 const ATOM_NODES = new Set([
     "InlineCode",
     "Autolink",
+    "URL",
     "HTMLTag",
+    "Comment",
     "Entity",
+    "Emoji",
+    "Escape",
     "LinkTitle",
     "LinkLabel",
 ]);
 
 /**
- * The code span, autolink, HTML tag, entity or link syntax that a position lies strictly inside,
- * if any.
+ * The code span, autolink, URL, HTML tag, comment, entity, emoji or link syntax that a position
+ * lies strictly inside, if any.
  */
 export const atomAround = (tree: Tree, position: number): Span | null => {
     for (let node: SyntaxNode | null = tree.resolveInner(position, 1); node; node = node.parent) {
