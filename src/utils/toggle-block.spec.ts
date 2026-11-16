@@ -5814,3 +5814,51 @@ describe("lone backslashes", () => {
         },
     );
 });
+
+describe("list markers with text below", () => {
+    it.each<
+        [
+            name: string,
+            document: string,
+            cursor: number,
+            style: string,
+            expectedDoc: string,
+            expectedSelection: [number, number],
+        ]
+    >([
+        ["a nested empty item's marker", "- -\n  b", 2, "**", "- -\n  **b**", [6, 11]],
+        [
+            "a nested empty item's marker with a blank line",
+            "- -\n\n  b",
+            2,
+            "**",
+            "- -\n\n  **b**",
+            [7, 12],
+        ],
+        ["a quote marker before the list marker", "> -\n>   a", 0, "**", "> -\n>   **a**", [8, 13]],
+        ["a quote marker's space", "> -\n>   a", 1, "**", "> -\n>   **a**", [8, 13]],
+        ["a quoted nested list item", "> - -\n>     a", 0, "*", "> - -\n>     *a*", [12, 15]],
+        ["the first marker of nested empty items", "- -\n  b", 0, "**", "- -\n  **b**", [6, 11]],
+        ["a lone list marker", "-\n  a", 0, "**", "-\n  **a**", [4, 9]],
+        ["an item with text on the marker line", "- a\n  b", 0, "**", "- **a**\n  b", [2, 7]],
+        ["a task item without text", "- [ ] \n  buy", 2, "**", "- [ ] \n  **buy**", [9, 16]],
+    ])(
+        "must act in the text of %s",
+        (_name, document, cursor, style, expectedDoc, expectedSelection) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor: cursor });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+                expectedSelection,
+            ]);
+            expect(checkBlock(editor, style) !== null).toBe(true);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+        },
+    );
+});

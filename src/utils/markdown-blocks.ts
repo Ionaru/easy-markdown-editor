@@ -52,6 +52,16 @@ const PLAIN_BLOCKS = new Set([
     "HorizontalRule",
 ]);
 
+/** Blocks that hold other blocks (and tables their rows): where a line's table row or list item is. */
+const CONTAINER_BLOCKS = new Set([
+    "Document",
+    "Blockquote",
+    "BulletList",
+    "OrderedList",
+    "ListItem",
+    "Table",
+]);
+
 const isLeafBlock = (node: SyntaxNode): boolean =>
     INLINE_BLOCKS.has(node.name) ||
     PLAIN_BLOCKS.has(node.name) ||
@@ -339,7 +349,7 @@ const cursorPart = (
         if (underline) return at(underline.from, underline);
         if (line.text.trim() === "") return at(position, null);
         // A list item whose content starts on the next line acts at the start of that content.
-        const below = contentBelow(state, tree, line, position);
+        const below = contentBelow(state, tree, line);
         return below ? at(below.from, below) : at(line.to, null);
     }
     if (position < first.from || !before) return at(first.from, first.block);
@@ -357,26 +367,25 @@ const plainBlockAt = (tree: Tree, position: number): SyntaxNode | null => {
 };
 
 /**
- * The inline content of the first block in the list item whose marker is on the line, when that
- * content starts on a later line (`-\n  a`); null otherwise.
+ * The inline content of the first block in a list item whose marker is on the line, when that
+ * content starts on a later line (`-\n  a`); null otherwise. Any cursor on such a line acts there,
+ * also in the marker of an empty item nested in it (`- -\n  a`) and before the item's marker
+ * (`> -\n>   a`).
  */
-const contentBelow = (
-    state: EditorState,
-    tree: Tree,
-    line: Line,
-    position: number,
-): Span | null => {
-    for (let node: SyntaxNode | null = tree.resolveInner(position, 1); node; node = node.parent) {
-        if (node.name !== "ListItem") continue;
-        if (node.from < line.from || node.to <= line.to) return null;
-        let content = null as Span | null;
-        eachBlock(tree, line.to, node.to, (leaf) => {
-            content = inlineContent(state, leaf);
-            return false;
-        });
-        return content;
-    }
-    return null;
+const contentBelow = (state: EditorState, tree: Tree, line: Line): Span | null => {
+    let item = null as SyntaxNode | null;
+    eachNodeIn(tree, line.from, line.to, (node) => {
+        if (node.name === "ListItem" && node.from >= line.from && node.to > line.to) item = node;
+        return CONTAINER_BLOCKS.has(node.name);
+    });
+    const found = item as SyntaxNode | null;
+    if (!found) return null;
+    let content = null as Span | null;
+    eachBlock(tree, line.to, found.to, (leaf) => {
+        content = inlineContent(state, leaf);
+        return false;
+    });
+    return content;
 };
 
 /**
