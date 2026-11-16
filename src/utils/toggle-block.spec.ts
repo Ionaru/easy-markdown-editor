@@ -537,6 +537,7 @@ describe("nesting inside an empty pair of another style", () => {
         ["bold in code pair", "``", 1, "**", "`****`", 3],
         ["strikethrough in bold pair in parentheses", "(****)", 3, "~~", "(**~~~~**)", 5],
         ["italic in strikethrough pair nested in bold", "**~~~~**", 4, "*", "**~~**~~**", 5],
+        ["bold in empty brackets", "()", 1, "**", "(****)", 3],
     ])(
         "must insert the new pair at the cursor (%s)",
         (_name, document, anchor, characters, expectedDoc, expectedCursor) => {
@@ -634,7 +635,6 @@ describe("nesting inside an empty pair of another style", () => {
             10,
             21,
         ],
-        ["different brackets", "()", 1, undefined, "**", "**()**", 0, 6],
         ["selection not collapsed", "****", 1, 3, "~~", "~~****~~", 0, 8],
         ["nothing after the cursor", "\u{1F600}", 2, undefined, "**", "**\u{1F600}**", 0, 6],
         ["letters at the cursor", "Word", 2, undefined, "*", "*Word*", 0, 6],
@@ -1234,6 +1234,140 @@ describe("reading styles from the markdown parse", () => {
             expect(editor.state.doc.toString()).toBe(expectedDoc);
             expect(editor.state.selection.main.from).toBe(expectedCursor);
             expect(editor.state.selection.main.to).toBe(expectedCursor);
+        },
+    );
+});
+
+describe("what a new pair wraps", () => {
+    it.each<
+        [
+            string,
+            string,
+            number,
+            number | undefined,
+            string,
+            BlockMatch | null,
+            string,
+            number,
+            number,
+        ]
+    >([
+        ["cursor between brackets", "()", 1, undefined, "**", null, "(****)", 3, 3],
+        [
+            "selection inside a word in brackets",
+            "(foo bar)",
+            2,
+            4,
+            "**",
+            null,
+            "(**foo** bar)",
+            1,
+            8,
+        ],
+        [
+            "cursor before italic text",
+            "*a *b* c*",
+            0,
+            undefined,
+            "~~",
+            null,
+            "~~*a *b* c*~~",
+            0,
+            13,
+        ],
+        [
+            "cursor in link text",
+            "see [link](http://x.y) now",
+            7,
+            undefined,
+            "**",
+            null,
+            "see [**link**](http://x.y) now",
+            5,
+            13,
+        ],
+        ["cursor in a code span", "x `a b` y", 4, undefined, "**", null, "x **`a b`** y", 2, 11],
+        [
+            "cursor in an opening tag",
+            "a <b>x y</b> z",
+            3,
+            undefined,
+            "*",
+            null,
+            "a *<b>x y</b>* z",
+            2,
+            14,
+        ],
+        [
+            "cursor in a closing tag",
+            "a <b>x y</b> z",
+            11,
+            undefined,
+            "*",
+            null,
+            "a *<b>x y</b>* z",
+            2,
+            14,
+        ],
+        [
+            "cursor in an intraword underscore word",
+            "my_var_name",
+            4,
+            undefined,
+            "_",
+            null,
+            "_my_var_name_",
+            0,
+            13,
+        ],
+        ["cursor after a bracket", "(a)", 1, undefined, "==", null, "(==a==)", 1, 6],
+        ["selection inside a marker run", "****", 1, 3, "~~", null, "~~****~~", 0, 8],
+        [
+            "opening tag whose closing tag is on another line",
+            "a <b> c\n</b> d",
+            3,
+            undefined,
+            "*",
+            null,
+            "a *<b>* c\n</b> d",
+            2,
+            7,
+        ],
+        ["cursor after a trailing space", "hello ", 6, undefined, "*", null, "hello **", 7, 7],
+        ["cursor inside an empty bold pair", "****", 2, undefined, "~~", null, "**~~~~**", 4, 4],
+        [
+            "cursor in a link URL",
+            "see [link](http://x.y) now",
+            14,
+            undefined,
+            "**",
+            null,
+            "see **[link](http://x.y)** now",
+            4,
+            26,
+        ],
+        [
+            "cursor in a bold word",
+            "Some text **foo** more",
+            13,
+            undefined,
+            "**",
+            { from: 10, to: 17, content: "foo" },
+            "Some text foo more",
+            10,
+            13,
+        ],
+    ])(
+        "must wrap the right target (%s)",
+        (_name, document, anchor, head, style, expectedCheck, expectedDoc, from, to) => {
+            expect.assertions(4);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, style)).toEqual(expectedCheck);
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.main.from).toBe(from);
+            expect(editor.state.selection.main.to).toBe(to);
         },
     );
 });

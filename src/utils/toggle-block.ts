@@ -48,7 +48,7 @@ export const toggleBlock = (editor: EditorView, characters: string) => {
         state.changeByRange((range) => {
             const pair = findPair(state, tree, range, characters);
             if (pair) return removePair(state, range, pair);
-            return addPair(state, range, characters);
+            return addPair(state, tree, range, characters);
         }),
     );
     editor.focus();
@@ -73,26 +73,20 @@ const removePair = (state: EditorState, range: SelectionRange, pair: Pair) => {
     };
 };
 
-/**
- * Wraps the text around the range in a new pair, or puts an empty pair in at a cursor that has
- * no text to wrap.
- */
-const addPair = (state: EditorState, range: SelectionRange, characters: string) => {
-    const { from, to } = isInsideEmptyPair(state, range)
-        ? range
-        : expandSelection(state, range, characters);
-    if (from === to) {
+const addPair = (state: EditorState, tree: Tree, range: SelectionRange, characters: string) => {
+    const target = findTarget(state, tree, range);
+    if (target.from === target.to) {
         return {
-            changes: [{ from, insert: characters + characters }],
-            range: EditorSelection.cursor(from + characters.length),
+            changes: [{ from: target.from, insert: characters + characters }],
+            range: EditorSelection.cursor(target.from + characters.length),
         };
     }
     return {
         changes: [
-            { from, insert: characters },
-            { from: to, insert: characters },
+            { from: target.from, insert: characters },
+            { from: target.to, insert: characters },
         ],
-        range: EditorSelection.range(from, to + characters.length * 2),
+        range: EditorSelection.range(target.from, target.to + characters.length * 2),
     };
 };
 
@@ -274,68 +268,169 @@ const findTextPair = (
     return null;
 };
 
-/**
- * Detects a collapsed cursor in the middle of a mirrored run of punctuation (`**|**`, `"|"`) that no
- * letter or digit touches. There is no word to wrap there, so a new pair belongs at the cursor.
- */
-const isInsideEmptyPair = (state: EditorState, range: SelectionRange): boolean => {
-    const { from: cursor, to } = range;
-    if (cursor !== to) return false;
+/** Letters and digits, joined by runs of `_ ' - . ’` that have a letter or digit on both sides. */
+const WORD = /[\p{L}\p{N}]+(?:[_'’.-]+[\p{L}\p{N}]+)*/gu;
 
-    const length = state.doc.length;
-    let depth = 0;
-    while (cursor - depth - 1 >= 0 && cursor + depth + 1 <= length) {
-        const before = state.sliceDoc(cursor - depth - 1, cursor - depth);
-        const after = state.sliceDoc(cursor + depth, cursor + depth + 1);
-        if (before !== after || /\s/.test(before) || isWordCharacter(before)) break;
-        depth++;
-    }
-    if (depth === 0) return false;
-
-    const left = cursor - depth - 1;
-    const right = cursor + depth;
-    if (left >= 0 && isWordCharacter(state.sliceDoc(left, left + 1))) return false;
-    if (right < length && isWordCharacter(state.sliceDoc(right, right + 1))) return false;
-    return true;
+/** The words of the line that holds a position. */
+const wordsAround = (state: EditorState, position: number): Span[] => {
+    const line = state.doc.lineAt(position);
+    return [...line.text.matchAll(WORD)].map((match) => ({
+        from: line.from + match.index,
+        to: line.from + match.index + match[0].length,
+    }));
 };
 
-const isBoundary = (char: string): boolean => char === "\n" || char === "\t" || char === " ";
-
-const expandSelection = (
-    state: EditorState,
-    range: SelectionRange,
-    characters: string,
-): { from: number; to: number } => {
-    let { from, to } = range;
-
-    while (from >= 0) {
-        const newText = state.sliceDoc(from, to);
-        if (isBoundary(newText[0] ?? "")) {
-            from++;
-            break;
-        }
-        if (newText.startsWith(characters + " ")) {
-            from += characters.length + 1;
-            break;
-        }
-        if (newText.length > characters.length && newText.startsWith(characters)) {
-            break;
-        }
-        from--;
-    }
-    if (from < 0) from = 0;
-
-    while (to < state.doc.length) {
-        const newText = state.sliceDoc(from, to);
-        if (isBoundary(newText.at(-1) ?? "")) {
-            to--;
-            break;
-        }
-        if (newText.length > characters.length && newText.endsWith(characters)) {
-            break;
-        }
-        to++;
+/**
+ * Picks the text a new pair wraps: the selection widened to whole words, else the word at the
+ * cursor, else the token at the cursor. An empty range means the pair goes in at that point.
+ */
+const findTarget = (state: EditorState, tree: Tree, range: SelectionRange): Span => {
+    const charAt = (position: number): string =>
+        position < 0 ? "" : state.sliceDoc(position, position + 1);
+    if (!range.empty) {
+        let { from, to } = range;
+        while (from < to && isSpace(charAt(from))) from++;
+        while (to > from && isSpace(charAt(to - 1))) to--;
+        const first = wordsAround(state, from).find((word) => word.from < from && from < word.to);
+        const last = wordsAround(state, to).find((word) => word.from < to && to < word.to);
+        return widenToAtom(state, tree, { from: first?.from ?? from, to: last?.to ?? to });
     }
 
+    const cursor = range.from;
+    if (isAtEmptyPoint(state, cursor)) return { from: cursor, to: cursor };
+    if (isWordCharacter(charAt(cursor - 1)) || isWordCharacter(charAt(cursor))) {
+        const word = wordsAround(state, cursor).find((w) => w.from <= cursor && cursor <= w.to);
+        if (word) return widenToAtom(state, tree, word);
+    }
+    const line = state.doc.lineAt(cursor);
+    let from = cursor;
+    let to = cursor;
+    while (from > line.from && !isSpace(charAt(from - 1))) from--;
+    while (to < line.to && !isSpace(charAt(to))) to++;
+    return widenToAtom(state, tree, { from, to });
+};
+
+/** Spans a new pair must not cut through, or the markup around it breaks. */
+const UNSPLITTABLE_NODES = new Set([
+    ...STYLE_NODES,
+    "Link",
+    "Image",
+    "Autolink",
+    "HTMLTag",
+    "Entity",
+]);
+/** Parts of a link that hold no styled text: wrapping there widens to the whole link. */
+const LINK_PARTS = new Set(["URL", "LinkTitle", "LinkLabel"]);
+
+/**
+ * The part of a node a new pair may sit in without cutting it: a style's content between its
+ * markers, or a link's text. Code spans, autolinks, HTML tags and entities have none.
+ */
+const nestableContent = (node: SyntaxNode): Span | null => {
+    if (node.name === "InlineCode" || !STYLE_NODES.has(node.name)) {
+        if (node.name !== "Link" && node.name !== "Image") return null;
+        const marks = node.getChildren("LinkMark");
+        const [open, close] = marks;
+        return open && close ? { from: open.to, to: close.from } : null;
+    }
+    const open = node.firstChild;
+    const close = node.lastChild;
+    return open && close && open !== close ? { from: open.to, to: close.from } : null;
+};
+
+/**
+ * The element an HTML tag opens or closes, when its other tag is on the same line; else the tag.
+ */
+const htmlElement = (state: EditorState, tree: Tree, tag: SyntaxNode): Span => {
+    const line = state.doc.lineAt(tag.from);
+    const open: { from: number; name: string }[] = [];
+    let element: Span = { from: tag.from, to: tag.to };
+    tree.iterate({
+        from: line.from,
+        to: line.to,
+        enter: (ref) => {
+            if (ref.name !== "HTMLTag") return;
+            const text = state.sliceDoc(ref.from, ref.to);
+            const match = /^<(\/?)([a-z][\w-]*)/i.exec(text);
+            if (!match || text.endsWith("/>")) return;
+            const name = (match[2] ?? "").toLowerCase();
+            if (!match[1]) {
+                open.push({ from: ref.from, name });
+                return;
+            }
+            const index = open.findLastIndex((candidate) => candidate.name === name);
+            if (index === -1) return;
+            const start = open[index]?.from ?? ref.from;
+            open.length = index;
+            if (start === tag.from || ref.from === tag.from) element = { from: start, to: ref.to };
+        },
+    });
+    return element;
+};
+
+/**
+ * Widens a target until it cuts through no styled span, link, code span, autolink or HTML tag.
+ * Taking a span's marker without the whole span counts as cutting it, and so does splitting a
+ * run of one marker character, which CommonMark reads as a whole.
+ */
+const widenToAtom = (state: EditorState, tree: Tree, target: Span): Span => {
+    const charAt = (position: number): string => state.sliceDoc(position, position + 1);
+    let { from, to } = target;
+    let changed = true;
+    while (changed) {
+        changed = false;
+        tree.iterate({
+            from,
+            to,
+            enter: (ref) => {
+                let node: SyntaxNode = ref.node;
+                if (
+                    LINK_PARTS.has(node.name) &&
+                    node.parent &&
+                    /^(Link|Image)$/.test(node.parent.name)
+                ) {
+                    node = node.parent;
+                } else if (!UNSPLITTABLE_NODES.has(node.name)) {
+                    return;
+                }
+                if (node.to <= from || to <= node.from) return;
+                const span = node.name === "HTMLTag" ? htmlElement(state, tree, node) : node;
+                if (from <= span.from && span.to <= to) return;
+                const content = nestableContent(node);
+                if (content && content.from <= from && to <= content.to) return;
+                from = Math.min(from, span.from);
+                to = Math.max(to, span.to);
+                changed = true;
+            },
+        });
+        while (from > 0 && isMarkerCharacter(charAt(from)) && charAt(from - 1) === charAt(from)) {
+            from--;
+            changed = true;
+        }
+        while (isMarkerCharacter(charAt(to)) && charAt(to - 1) === charAt(to)) {
+            to++;
+            changed = true;
+        }
+    }
     return { from, to };
+};
+
+/**
+ * Detects a collapsed cursor where a new pair goes in empty: between whitespace, or in the middle of
+ * a mirrored run of punctuation (`**|**`, `"|"`, `(|)`) that no letter or digit touches.
+ */
+const isAtEmptyPoint = (state: EditorState, cursor: number): boolean => {
+    const charAt = (position: number): string =>
+        position < 0 ? "" : state.sliceDoc(position, position + 1);
+    let depth = 0;
+    while (cursor - depth - 1 >= 0 && cursor + depth < state.doc.length) {
+        const before = charAt(cursor - depth - 1);
+        const after = charAt(cursor + depth);
+        if (isSpace(before) || isSpace(after) || !isMirrored(before, after)) break;
+        depth++;
+    }
+    const before = charAt(cursor - depth - 1);
+    const after = charAt(cursor + depth);
+    if (depth === 0) return isSpace(before) && isSpace(after);
+    return !isWordCharacter(before) && !isWordCharacter(after);
 };
