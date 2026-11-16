@@ -3463,3 +3463,172 @@ describe("empty pairs after bare block markers", () => {
         expect(editor.state.selection.main.head).toBe(cursor);
     });
 });
+
+describe("markers of nested blocks", () => {
+    const quotedTable = "> | a | b |\n> |---|---|\n> | c | d |";
+    const quotedTableCellC = "> | a | b |\n> |---|---|\n> | **c** | d |";
+    const listQuoteTable = "- > | a | b |\n  > |---|---|\n  > | c | d |";
+    const nestedQuoteTable = "> > | a | b |\n> > |---|---|\n> > | c | d |";
+
+    it.each<[string, string, number, string, string, number, number]>([
+        [
+            "a quoted table, cursor at the row start",
+            quotedTable,
+            24,
+            "**",
+            quotedTableCellC,
+            28,
+            33,
+        ],
+        [
+            "a quoted table, cursor after the first pipe",
+            quotedTable,
+            26,
+            "**",
+            quotedTableCellC,
+            28,
+            33,
+        ],
+        [
+            "a quoted table, cursor at the start of the first line",
+            quotedTable,
+            0,
+            "**",
+            "> | **a** | b |\n> |---|---|\n> | c | d |",
+            4,
+            9,
+        ],
+        [
+            "a table in a quote in a list item, cursor at the quote marker",
+            listQuoteTable,
+            2,
+            "**",
+            "- > | **a** | b |\n  > |---|---|\n  > | c | d |",
+            6,
+            11,
+        ],
+        [
+            "a table in a quote in a list item, cursor after the quote marker",
+            listQuoteTable,
+            4,
+            "**",
+            "- > | **a** | b |\n  > |---|---|\n  > | c | d |",
+            6,
+            11,
+        ],
+        [
+            "a table on the first line of a list item, cursor at the line start",
+            "- | a | b |\n  |---|---|\n  | c | d |",
+            0,
+            "**",
+            "- | **a** | b |\n  |---|---|\n  | c | d |",
+            4,
+            9,
+        ],
+        [
+            "a table in nested quotes, cursor at the row start",
+            nestedQuoteTable,
+            28,
+            "**",
+            "> > | a | b |\n> > |---|---|\n> > | **c** | d |",
+            34,
+            39,
+        ],
+        ["a list item whose text starts below, bold", "-\n  a", 1, "**", "-\n  **a**", 4, 9],
+        [
+            "a list item whose text starts below, italic at the line start",
+            "-\n  a",
+            0,
+            "*",
+            "-\n  *a*",
+            4,
+            7,
+        ],
+        [
+            "an ordered list item whose text starts below",
+            "1.\n   a",
+            2,
+            "**",
+            "1.\n   **a**",
+            6,
+            11,
+        ],
+        [
+            "a nested list item whose text starts below",
+            "- -\n    a",
+            1,
+            "**",
+            "- -\n    **a**",
+            8,
+            13,
+        ],
+        [
+            "a quoted list item whose text starts below",
+            "> -\n>   a",
+            3,
+            "**",
+            "> -\n>   **a**",
+            8,
+            13,
+        ],
+    ])(
+        "must act in the content for %s and restore it on a second toggle",
+        (_name, document, cursor, style, expectedDocument, expectedAnchor, expectedHead) => {
+            expect.assertions(8);
+
+            const editor = getEditor(document, { anchor: cursor });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.main.anchor).toBe(expectedAnchor);
+            expect(editor.state.selection.main.head).toBe(expectedHead);
+            expect(checkBlock(editor, style)).not.toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+            expect(editor.state.selection.main.anchor).toBeGreaterThanOrEqual(0);
+            expect(editor.state.selection.main.head).toBeLessThanOrEqual(document.length);
+        },
+    );
+
+    it.each<[string, string, number, string, string, number, number]>([
+        [
+            "an empty list item followed by text below a blank line",
+            "-\n\n  a",
+            1,
+            "**",
+            "-****\n\n  a",
+            3,
+            3,
+        ],
+        ["a bare list marker on the last line", "- a\n-", 5, "**", "- a\n-****", 7, 7],
+        [
+            "a plain table row",
+            "| a | b |\n|---|---|\n| c | d |",
+            20,
+            "**",
+            "| a | b |\n|---|---|\n| **c** | d |",
+            22,
+            27,
+        ],
+        ["a quoted table row after its marker", quotedTable, 28, "**", quotedTableCellC, 28, 33],
+    ])(
+        "must keep the result for %s",
+        (_name, document, cursor, style, expectedDocument, expectedAnchor, expectedHead) => {
+            expect.assertions(6);
+
+            const editor = getEditor(document, { anchor: cursor });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.main.anchor).toBe(expectedAnchor);
+            expect(editor.state.selection.main.head).toBe(expectedHead);
+            expect(checkBlock(editor, style)).not.toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+        },
+    );
+});

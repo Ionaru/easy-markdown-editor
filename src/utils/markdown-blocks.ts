@@ -236,12 +236,38 @@ const cursorPart = (
         // A setext heading's underline, else a blank line or an empty list item or quote, where a
         // new pair goes in empty.
         if (underline) return at(underline.from, underline);
-        return at(line.text.trim() === "" ? position : line.to, null);
+        if (line.text.trim() === "") return at(position, null);
+        // A list item whose content starts on the next line acts at the start of that content.
+        const below = contentBelow(state, tree, line, position);
+        return below ? at(below.from, below) : at(line.to, null);
     }
     if (position < first.from || !before) return at(first.from, first.block);
     // Trailing whitespace belongs to the content; a heading's closing `#`s are block syntax.
     if (state.sliceDoc(before.to, line.to).trim() === "") return at(position, before.block);
     return at(before.content.from, before.block);
+};
+
+/**
+ * The inline content of the first block in the list item whose marker is on the line, when that
+ * content starts on a later line (`-\n  a`); null otherwise.
+ */
+const contentBelow = (
+    state: EditorState,
+    tree: Tree,
+    line: Line,
+    position: number,
+): Span | null => {
+    for (let node: SyntaxNode | null = tree.resolveInner(position, 1); node; node = node.parent) {
+        if (node.name !== "ListItem") continue;
+        if (node.from < line.from || node.to <= line.to) return null;
+        let content = null as Span | null;
+        eachBlock(tree, line.to, node.to, (leaf) => {
+            content = inlineContent(state, leaf);
+            return false;
+        });
+        return content;
+    }
+    return null;
 };
 
 /**
@@ -254,7 +280,9 @@ const cellPart = (state: EditorState, row: SyntaxNode, position: number): Part =
     const pipes = row.getChildren("TableDelimiter");
     const cells = row.getChildren("TableCell");
     const line = state.doc.lineAt(row.from);
-    const edges = [line.from + (/^[ \t]*/.exec(line.text)?.[0].length ?? 0)];
+    // The row starts after the markers and indentation of the blocks around the table.
+    const indent = /^[ \t]*/.exec(state.sliceDoc(row.from, line.to))?.[0].length ?? 0;
+    const edges = [Math.max(line.from, row.from) + indent];
     for (const pipe of pipes) edges.push(pipe.from, pipe.to);
     edges.push(line.to);
     // The text before the first pipe is a cell unless the row starts with a pipe; the text after
