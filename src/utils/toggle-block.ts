@@ -14,6 +14,7 @@ import {
     contentLead,
     continuationLead,
     eachPart,
+    indentedPast,
     isBlockPrefix,
     isLazyUnderline,
     isStarRule,
@@ -771,13 +772,15 @@ const breaking = (
  * that join a mirrored run of their character must leave a group of at most three, and tildes one
  * of two: a cursor in the middle of `********` gets no italic pair, since 5 + 5 stars never read.
  * Stars after a bare bullet's star must not make the line a thematic break (`*` + `**` gives
- * `*****`), which reads as one (R3i). Configured marker text must not touch its own characters,
- * which would make a longer run, literal text (R3k: `=` + `==` gives `=====`). Nor may the new
- * markers pair with a stray run elsewhere in the block into a span with text, whose marker the
- * cursor then sits in (R2d: `__f`=|=` + `_` gives `__f`=__=`, bold), or land in a code span,
- * as an empty pair on a blank line can (R2c) and configured marker text in a run of backticks
- * can (`` `|` `` + `==`). `marker` is the pair's marker: the configured one, or for code the run
- * `planWrap` picks.
+ * `*****`), which reads as one (R3i), nor may the markers make one with the line's own run of
+ * their character, spaces between (`** ` + `*` gives `** **`): only a line that holds nothing but
+ * block markers and the pair reads as the pair (R3h). Configured marker text must not touch its
+ * own characters, which would make a longer run, literal text (R3k: `=` + `==` gives `=====`).
+ * Nor may the new markers pair with a stray run elsewhere in the block into a span with text,
+ * whose marker the cursor then sits in (R2d: `__f`=|=` + `_` gives `__f`=__=`, bold), or land in
+ * a code span, as an empty pair on a blank line can (R2c) and configured marker text in a run of
+ * backticks can (`` `|` `` + `==`). `marker` is the pair's marker: the configured one, or for
+ * code the run `planWrap` picks.
  */
 const emptyPairReads = (
     state: EditorState,
@@ -806,8 +809,34 @@ const emptyPairReads = (
     if (!/^[*_~]$/.test(char)) return true;
     const text = state.sliceDoc(line.from, at) + marker + marker + state.sliceDoc(at, line.to);
     if (charAt(state, at - run - 1) === "*" && isStarRule(text)) return false;
+    if (char !== "~" && block && makesRule(state, block, at, marker)) {
+        const before = state.sliceDoc(line.from, at - run);
+        if (!isBlockPrefix(before) || state.sliceDoc(at + run, line.to).trim()) return false;
+    }
     return run + marker.length <= (char === "~" ? 2 : 3);
 };
+
+/**
+ * Whether an empty pair at a point makes its line a thematic break of stars or underscores in the
+ * block (R3i): after the block markers on the block's first line. On a continuation line its text
+ * on its own (a list marker there is text, `a\n2. ** **`), when not indented past the block's
+ * (`indentedPast`).
+ */
+const makesRule = (state: EditorState, block: Span, at: number, marker: string): boolean => {
+    const line = state.doc.lineAt(at);
+    const pair = (start: number) =>
+        state.sliceDoc(start, at) + marker + marker + state.sliceDoc(at, line.to);
+    if (line.from <= block.from) return RULE_LINE.test(pair(line.from));
+    const start = Math.min(at, lineContentStart(state, block, line));
+    return !indentedPast(state, block, line, start) && RULE.test(pair(start));
+};
+
+/** A thematic break of stars or underscores, after its indentation. */
+const RULE = /^(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+
+/** A thematic break of stars or underscores after quote and list markers (`- ** **`, `> __ __`). */
+const RULE_LINE =
+    /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)))*[ \t]*(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 
 /**
  * Whether an empty pair at a point, in the middle of a mirrored run of its character `run` long

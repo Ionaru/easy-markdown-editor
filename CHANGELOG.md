@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar Italic button doing nothing between brackets inside a bold span that opens a paragraph's second or later line: with the cursor in `()` of `Intro line` followed by `**Read the docs () first**`, Italic left the text unchanged, and on the empty pair it wrapped the bold instead of removing the pair. The empty italic pair now goes in and comes off as on a first line.
 - Toolbar style buttons adding a cell at the end of a table row written without a leading pipe: at the end of `Apple | 3 |`, Bold gave `Apple | 3 |****`, and at the end of the header row the new cell turned the table into a paragraph. The cursor there now acts in the row's last cell, `Apple | **3** |`.
 - Toolbar style buttons treating a `>` four columns into a paragraph's continuation line as a quote marker: Bold on `>= 5` in an indented line gave `>**= 5**`. The `>` is now part of the text, and Strikethrough before a lone backslash on such a line inserts its empty pair instead of wrapping the paragraph.
+- Toolbar Bold and Italic buttons turning a line into a horizontal rule: after `** ` or `__ `, the empty pair made `** **`, which renders a rule that a second click couldn't remove. Nothing is inserted there now.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

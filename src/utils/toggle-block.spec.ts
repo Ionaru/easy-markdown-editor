@@ -7296,3 +7296,67 @@ describe("markers four columns into a continuation line", () => {
         },
     );
 });
+
+describe("empty pairs that would make a thematic break", () => {
+    it.each<
+        [string, string, number, string, string, [number, number], [number, number] | null, string]
+    >([
+        ["Italic after two stars", "** ", 3, "*", "** ", [3, 3], null, "** "],
+        ["Bold after two stars", "** ", 3, "**", "** ", [3, 3], null, "** "],
+        ["Italic after two underscores", "__ ", 3, "_", "__ ", [3, 3], null, "__ "],
+        [
+            "Italic after two stars on a paragraph's next line",
+            "Some text\n** ",
+            13,
+            "*",
+            "Some text\n** ",
+            [13, 13],
+            null,
+            "Some text\n** ",
+        ],
+        ["Italic after two stars in a list item", "- ** ", 5, "*", "- ** ", [5, 5], null, "- ** "],
+        ["Italic after two stars in a quote", "> ** ", 5, "*", "> ** ", [5, 5], null, "> ** "],
+        [
+            "Italic on a line indented past the paragraph's text",
+            "x\n    ** ",
+            9,
+            "*",
+            "x\n    ** **",
+            [10, 10],
+            [9, 11],
+            "x\n    ** ",
+        ],
+        ["underscores after two stars", "** ", 3, "_", "** __", [4, 4], [3, 5], "** "],
+        ["Bold after a single star", "* ", 2, "**", "* ****", [4, 4], [2, 6], "* "],
+        ["Bold in an empty document", "", 0, "**", "****", [2, 2], [0, 4], ""],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            cursor,
+            style,
+            expectedDoc,
+            expectedSelection,
+            activeAfter,
+            expectedSecond,
+        ) => {
+            expect.assertions(6);
+
+            const editor = getEditor(document, { anchor: cursor, head: cursor });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
+                expectedSelection,
+            ]);
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedSecond);
+            expect(editor.state.selection.ranges.length).toBe(1);
+        },
+    );
+});
