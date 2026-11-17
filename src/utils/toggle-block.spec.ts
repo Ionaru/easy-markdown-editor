@@ -6823,3 +6823,202 @@ describe("custom marker scans near the cursor", () => {
         expect(best).toBeLessThan(LIMIT_MS);
     });
 });
+
+describe("bold opening a later line", () => {
+    type Row = [
+        name: string,
+        document: string,
+        cursor: number,
+        style: string,
+        match: [number, number] | null,
+        expectedDoc: string,
+        expectedCursor: [number, number],
+        activeAfter: [number, number] | null,
+    ];
+
+    it.each<Row>([
+        [
+            "a bold on the second line of a paragraph",
+            "Intro line\n**Read the docs () first**",
+            28,
+            "*",
+            null,
+            "Intro line\n**Read the docs (**) first**",
+            [29, 29],
+            [28, 30],
+        ],
+        [
+            "the empty pair in a bold on the second line",
+            "Intro line\n**Read the docs (**) first**",
+            29,
+            "*",
+            [28, 30],
+            "Intro line\n**Read the docs () first**",
+            [28, 28],
+            null,
+        ],
+        [
+            "a bold on the second line of a quote",
+            "> Intro line\n> **Read the docs () first**",
+            32,
+            "*",
+            null,
+            "> Intro line\n> **Read the docs (**) first**",
+            [33, 33],
+            [32, 34],
+        ],
+        [
+            "a bold on the second line of a list item",
+            "- Intro line\n  **Read the docs () first**",
+            32,
+            "*",
+            null,
+            "- Intro line\n  **Read the docs (**) first**",
+            [33, 33],
+            [32, 34],
+        ],
+        [
+            "an underscore bold on the second line",
+            "x\n__a () b__",
+            7,
+            "_",
+            null,
+            "x\n__a (__) b__",
+            [8, 8],
+            [7, 9],
+        ],
+        [
+            "a bold in a setext heading read as a table",
+            "**a | b () c\n-|-\n===",
+            9,
+            "*",
+            null,
+            "**a | b () c\n-|-\n===",
+            [9, 9],
+            null,
+        ],
+        [
+            "a bold in a quoted setext heading read as a table",
+            "> **a | b () c\n> -|-\n> ===",
+            11,
+            "*",
+            null,
+            "> **a | b () c\n> -|-\n> ===",
+            [11, 11],
+            null,
+        ],
+        [
+            "a table cell with a code span and a link",
+            "| x[`` |  http://x.y** |\n|---|---|",
+            9,
+            "*",
+            null,
+            "| x[`` | ** http://x.y** |\n|---|---|",
+            [10, 10],
+            [9, 11],
+        ],
+        [
+            "a table cell padding before a marker",
+            "| Name |  x** |\n|---|---|",
+            9,
+            "*",
+            null,
+            "| Name | ** x** |\n|---|---|",
+            [10, 10],
+            [9, 11],
+        ],
+        [
+            "a table cell padding before a link",
+            "| a |  see http://x.y** |\n|---|---|",
+            6,
+            "*",
+            null,
+            "| a | ** see http://x.y** |\n|---|---|",
+            [7, 7],
+            [6, 8],
+        ],
+        [
+            "a bold on the first line",
+            "**Read the docs () first**",
+            17,
+            "*",
+            null,
+            "**Read the docs (**) first**",
+            [18, 18],
+            [17, 19],
+        ],
+        [
+            "a bold after text on the second line",
+            "Intro line\nok **a () b**",
+            19,
+            "*",
+            null,
+            "Intro line\nok **a (**) b**",
+            [20, 20],
+            [19, 21],
+        ],
+        ["an unclosed bold", "**a b () c", 7, "*", null, "**a b () c", [7, 7], null],
+        [
+            "a bold in a setext heading under a rule",
+            "**a | b () c\n-|-\n---",
+            9,
+            "**",
+            null,
+            "**a | b (****) c\n-|-\n---",
+            [11, 11],
+            [9, 13],
+        ],
+        [
+            "an empty table cell padding with text after",
+            "| Name |  value |\n|---|---|",
+            9,
+            "*",
+            null,
+            "| Name | ** value |\n|---|---|",
+            [10, 10],
+            [9, 11],
+        ],
+        [
+            "a table cell with a word",
+            "| Name | value |\n|---|---|",
+            9,
+            "*",
+            null,
+            "| Name | *value* |\n|---|---|",
+            [9, 16],
+            [9, 16],
+        ],
+        [
+            "an empty table cell",
+            "| a |  |\n|---|---|",
+            5,
+            "**",
+            null,
+            "| a |****  |\n|---|---|",
+            [7, 7],
+            [5, 9],
+        ],
+    ])(
+        "must toggle %s",
+        (_name, document, cursor, style, match, expectedDoc, expectedCursor, activeAfter) => {
+            expect.assertions(6);
+
+            const editor = getEditor(document, { anchor: cursor });
+            const found = checkBlock(editor, style);
+            expect(found === null ? null : [found.from, found.to]).toEqual(match);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString() === expectedDoc).toBe(true);
+            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
+                expectedCursor,
+            ]);
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString() === document).toBe(true);
+            const again = checkBlock(editor, style);
+            expect(again === null ? null : [again.from, again.to]).toEqual(match);
+        },
+    );
+});

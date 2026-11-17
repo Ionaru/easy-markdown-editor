@@ -22,6 +22,7 @@ import {
     type Part,
     readingTreeFor,
     treeFor,
+    underlineAfter,
 } from "./markdown-blocks.js";
 import {
     atomAround,
@@ -831,12 +832,14 @@ const joinsSpan = (
     if (!state.sliceDoc(start, Math.max(start, at - run)).includes(char)) {
         if (!state.sliceDoc(Math.min(end, at + run), end).includes(char)) return false;
     }
-    const before = blockText(state, { from: start, to: at }, []);
-    // Text that goes on from the pair: nothing before it.
-    const after = blockText(state, { from: at, to: end }, [], false);
-    const text = before + marker + marker + after;
+    // The pair goes in the scope's text, whose lines keep the leads they have in the block (and
+    // which runs on to the pair after the block's trailing whitespace).
+    const scope = { from: start, to: Math.max(end, at) };
+    const whole = blockText(state, scope, []);
+    const before = blockText(state, scope, [], at).length;
+    const text = whole.slice(0, before) + marker + marker + whole.slice(before);
     const parsed = markdownLanguage.parser.parse(text);
-    const cursor = before.length + marker.length;
+    const cursor = before + marker.length;
     return markerAround(EditorState.create({ doc: text }), parsed, cursor);
 };
 
@@ -1083,17 +1086,21 @@ const redundantPairs = (state: EditorState, tree: Tree, block: Span | null, pair
 
 /**
  * The block's content with some spans cut out, continuation-line prefixes left out (with what
- * `continuationLead` puts in their place), after what `contentLead` puts first (`lead`: the span
- * starts where the parse does, not in the middle of it).
+ * `continuationLead` puts in their place), after what `contentLead` puts first, and a setext
+ * heading's underline after it (`underlineAfter`). With `until`, only the text before that
+ * position (before a lazy underline's escape where it starts the line's text), each line's lead
+ * still read from the whole line: where the position falls in that text.
  */
-const blockText = (state: EditorState, block: Span, cuts: Span[], lead = true): string => {
+const blockText = (state: EditorState, block: Span, cuts: Span[], until?: number): string => {
     const sorted = [...cuts].sort((a, b) => a.from - b.from);
-    let text = lead ? contentLead(state, block) : "";
+    const stop = Math.min(block.to, until ?? block.to);
+    let text = contentLead(state, block);
     for (let line = state.doc.lineAt(block.from); ; line = state.doc.line(line.number + 1)) {
         let position = lineContentStart(block, line);
-        const end = Math.min(line.to, block.to);
+        const end = Math.min(line.to, stop);
         if (line.from > block.from) text += "\n";
         if (line.from > block.from) text += continuationLead(state, block, line);
+        if (until !== undefined && until <= position) return text;
         if (isLazyUnderline(state, block, line)) text += "\\";
         for (const cut of sorted) {
             if (cut.from < position || cut.from > end) continue;
@@ -1101,9 +1108,9 @@ const blockText = (state: EditorState, block: Span, cuts: Span[], lead = true): 
             position = cut.to;
         }
         text += state.sliceDoc(position, end);
-        if (line.to >= block.to) break;
+        if (line.to >= stop) break;
     }
-    return text;
+    return until === undefined ? text + underlineAfter(state, block) : text;
 };
 
 /** The styled text of a parse, other than one style: each span's style and unmarked text. */
@@ -1501,8 +1508,7 @@ const takesPartner = (state: EditorState, span: SyntaxNode, mark: SyntaxNode): b
     if (from > block.from) from = Math.max(from, lineContentStart(block, state.doc.lineAt(from)));
     const scope = { from, to: Math.min(block.to, other.to + PARTNER_REACH) };
     const cut = { from: mark.from, to: mark.to };
-    const cuts = other.from > cut.from ? [cut] : [];
-    const offset = blockText(state, { from: scope.from, to: other.from }, cuts).length;
+    const offset = blockText(state, scope, [cut], other.from).length;
     const text = blockText(state, scope, [cut]);
     const found = markdownLanguage.parser.parse(text).resolveInner(offset, 1);
     const parent = found.parent;

@@ -451,7 +451,9 @@ const cellPart = (state: EditorState, row: SyntaxNode, position: number): Part =
     const place = (span: Span, where: number): Part => {
         const cell = cellOf(span);
         if (!cell) return { from: where, to: where, block: { from: where, to: where } };
-        const content = { from: cell.from, to: cell.to };
+        // A cursor in the padding gets its pair there (R3j): the block holds it, so the pair's
+        // reading parses the cell's text with the pair where it goes.
+        const content = { from: Math.min(cell.from, where), to: Math.max(cell.to, where) };
         return { from: where, to: where, block: content };
     };
     const index = spans.findIndex((span) => span.from <= position && position <= span.to);
