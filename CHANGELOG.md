@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons inserting nothing on the blank line under a long code block: with the cursor under a fenced block of about 140 lines or more (also in a quote or a list item), Bold and the other style buttons left the line empty. The empty pair now goes in and reads, as it does under a shorter block.
 - Toolbar style buttons misreading the text around the cursor in large documents before the background parse reached it: Bold under an indented code block wrapped stars in the code, a long table row read as a paragraph, a list item's text after a blank line read as code, and two cursors far apart took about 700 ms to toggle. The parse around each cursor now starts where the blocks above it start, keeps the context of very long lines, and stays short for every cursor.
 - Toolbar style buttons slowing down typing on tag-dense text in large documents: before the background parse reached the cursor, lines full of HTML tags cost 10 to 50 ms per keystroke. The parse around the cursor no longer parses each tag again as HTML.
+- Toolbar buttons for custom markers such as `==` slowing down typing in long paragraphs: each keystroke scanned the whole paragraph for marker pairs, 30 to 60 ms in a 1 MB paragraph. The scan now covers the text near the cursor.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

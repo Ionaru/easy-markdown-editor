@@ -1446,7 +1446,7 @@ const findTextPair = (
         ? { from: Math.min(part.block.from, part.from), to: Math.max(part.block.to, part.to) }
         : state.doc.lineAt(part.from);
     const length = characters.length;
-    const pairs = textPairs(state, tree, scope, characters);
+    const pairs = textPairs(state, tree, scope, part, characters);
     // The part as it is first, then moved past the marker characters at its edges (rule 1), the
     // innermost pair that holds it; an escaped character is text, which it doesn't move past.
     let best: [number, number] | null = null;

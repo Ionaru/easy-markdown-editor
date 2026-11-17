@@ -471,7 +471,7 @@ export const planWrap = (
         // Marker text pairs inside the target merge too (`==a== b` + `==` gives `==a b==`), and
         // so do the parsed spans the marker reads as its own (`~~a~~ b` + `~`, R4g).
         const length = characters.length;
-        for (const [open, close] of textPairs(state, tree, block, characters)) {
+        for (const [open, close] of textPairs(state, tree, block, target, characters)) {
             if (open < target.from || target.to < close + length) continue;
             const pair = {
                 open: { from: open, to: open + length },
@@ -680,7 +680,7 @@ const textLiteralsAround = (
     characters: string,
 ): number[] => {
     const owned = new Set<number>();
-    for (const [open, close] of textPairs(state, tree, block, characters)) {
+    for (const [open, close] of textPairs(state, tree, block, target, characters)) {
         for (let at = 0; at < characters.length; at++) owned.add(open + at).add(close + at);
     }
     const free = (at: number) =>
@@ -768,7 +768,7 @@ const widenOverTextPairs = (
     target: Span,
     characters: string,
 ): Span => {
-    const pairs = textPairs(state, tree, block, characters);
+    const pairs = textPairs(state, tree, block, target, characters);
     const length = characters.length;
     let { from, to } = target;
     for (;;) {

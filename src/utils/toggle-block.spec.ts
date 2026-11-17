@@ -6718,3 +6718,108 @@ describe("region parses with Lezer's parser", () => {
         },
     );
 });
+
+describe("custom marker scans near the cursor", () => {
+    const LIMIT_MS = 16;
+    const line = "word ~a~ ==b== *c* word ~a~ ==b== *c* word ~a~ ==b== *c* word ~";
+    const bigDocument = Array.from({ length: 16_000 }, () => line).join("\n");
+    const timingLine = "word ~a~ ==b== *c* ".repeat(4).slice(0, 60);
+    const timingDocument = Array.from({ length: 16_000 }, () => timingLine).join("\n");
+
+    const replaced = (document: string, from: number, length: number, insert: string) =>
+        document.slice(0, from) + insert + document.slice(from + length);
+
+    it.each<
+        [
+            name: string,
+            document: string,
+            ranges: [number, number][],
+            style: string,
+            match: [number, number],
+            expectedDoc: string,
+            expectedSelection: [number, number][],
+        ]
+    >([
+        [
+            "a == pair in the middle of a 976 KB paragraph",
+            bigDocument,
+            [[488_011, 488_011]],
+            "==",
+            [488_009, 488_014],
+            replaced(bigDocument, 488_009, 5, "b"),
+            [[488_009, 488_009]],
+        ],
+        [
+            "a ~ pair in the middle of a 976 KB paragraph",
+            bigDocument,
+            [[488_025, 488_025]],
+            "~",
+            [488_024, 488_027],
+            replaced(bigDocument, 488_024, 3, "a"),
+            [[488_024, 488_024]],
+        ],
+        [
+            "a == pair in a short paragraph",
+            "Some ==marked== text",
+            [[8, 8]],
+            "==",
+            [5, 15],
+            "Some marked text",
+            [[6, 6]],
+        ],
+        ["a ~ pair in a short paragraph", "a ~b~ c", [[3, 3]], "~", [2, 5], "a b c", [[2, 2]]],
+    ])(
+        "must still read and toggle %s",
+        (_name, document, ranges, style, match, expectedDoc, expectedSelection) => {
+            expect.assertions(6);
+
+            const [only] = ranges;
+            const editor =
+                ranges.length === 1 && only
+                    ? getEditor(document, { anchor: only[0], head: only[1] })
+                    : getMultiEditor(document, ranges);
+            const found = checkBlock(editor, style);
+            expect(found === null ? null : [found.from, found.to]).toEqual(match);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString() === expectedDoc).toBe(true);
+            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual(
+                expectedSelection,
+            );
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString() === document).toBe(true);
+            expect(checkBlock(editor, style) === null).toBe(false);
+        },
+    );
+
+    it.each<[name: string, style: string, cursor: number]>([
+        ["==", "==", 488_011],
+        ["~", "~", 488_025],
+    ])("must read the %s state quickly in a 976 KB paragraph", (_name, style, start) => {
+        expect.assertions(2);
+
+        const editor = getEditor(timingDocument, { anchor: start });
+        const first = checkBlock(editor, style);
+
+        let best = Infinity;
+        for (let round = 0; round < 3 && best >= LIMIT_MS; round++) {
+            let slowest = 0;
+            for (let edit = 0; edit < 6; edit++) {
+                const cursor = editor.state.selection.main.head;
+                editor.dispatch({
+                    changes: { from: cursor, insert: "x" },
+                    selection: { anchor: cursor + 1 },
+                });
+                const started = performance.now();
+                checkBlock(editor, style);
+                slowest = Math.max(slowest, performance.now() - started);
+            }
+            best = Math.min(best, slowest);
+        }
+
+        expect(first).not.toBeNull();
+        expect(best).toBeLessThan(LIMIT_MS);
+    });
+});

@@ -232,16 +232,55 @@ export const cached = <T>(state: EditorState, tree: Tree, key: string, compute: 
     return found.get(key) as T;
 };
 
-/** Pairs of marker text in a span of the document (`markerTextPairs`), as document positions. */
+/** How far around a span the scan for pairs of marker text reaches, in characters (R4a, R7b). */
+const TEXT_PAIR_REACH = 4000;
+
+/** A scan's ends are moved out to multiples of this, so spans near each other share one scan. */
+const TEXT_PAIR_STEP = 1000;
+
+/**
+ * Pairs of marker text in a block (`markerTextPairs`) around a span, as document positions. The
+ * scan covers the block within about `TEXT_PAIR_REACH` of the span (`textPairScope`), so a long
+ * paragraph costs no more on every update than a short one, as the parsed styles' readings
+ * (R7b); a pair with a marker further away than that doesn't count.
+ */
 export const textPairs = (
     state: EditorState,
     tree: Tree,
-    scope: Span,
+    block: Span,
+    around: Span,
     characters: string,
-): [number, number][] =>
-    cached(state, tree, `pairs ${scope.from}-${scope.to} ${characters}`, () =>
+): [number, number][] => {
+    const scope = textPairScope(state, block, around);
+    return cached(state, tree, `pairs ${scope.from}-${scope.to} ${characters}`, () =>
         scanTextPairs(state, tree, scope, characters),
     );
+};
+
+/**
+ * The part of a block a scan for marker text pairs around a span covers: the block, or where it
+ * reaches further than `TEXT_PAIR_REACH` past the span, from and to whitespace about that far out
+ * (a marker's flanking and a backslash before it read as in the whole block). A start on a
+ * continuation line's prefix moves to the line break before it, which the scan blanks with it.
+ */
+const textPairScope = (state: EditorState, block: Span, around: Span): Span => {
+    let { from, to } = block;
+    const start = Math.floor((around.from - TEXT_PAIR_REACH) / TEXT_PAIR_STEP) * TEXT_PAIR_STEP;
+    if (start > from) {
+        const space = /\s/.exec(state.sliceDoc(start, around.from));
+        from = start + (space?.index ?? 0);
+        const line = state.doc.lineAt(from);
+        const prefix = /^(?:[ \t]*>)*[ \t]*/.exec(line.text)?.[0].length ?? 0;
+        if (line.from > block.from && from < line.from + prefix) from = line.from - 1;
+    }
+    const end = Math.ceil((around.to + TEXT_PAIR_REACH) / TEXT_PAIR_STEP) * TEXT_PAIR_STEP;
+    if (end < to) {
+        const text = state.sliceDoc(around.to, end);
+        const space = text.search(/\s\S*$/);
+        to = space < 0 ? end : around.to + space;
+    }
+    return { from, to };
+};
 
 const scanTextPairs = (
     state: EditorState,
@@ -250,14 +289,10 @@ const scanTextPairs = (
     characters: string,
 ): [number, number][] => {
     const literal: Span[] = [];
-    tree.iterate({
-        from: scope.from,
-        to: scope.to,
-        enter: (ref) => {
-            if (!LITERAL_NODES.has(ref.name)) return;
-            literal.push({ from: ref.from - scope.from, to: ref.to - scope.from });
-            return false;
-        },
+    eachNodeIn(tree, scope.from, scope.to, (ref) => {
+        if (!LITERAL_NODES.has(ref.name)) return true;
+        literal.push({ from: ref.from - scope.from, to: ref.to - scope.from });
+        return false;
     });
     // A continuation line's prefix (quote markers, indentation) is no inline text: blanked, the
     // line's text follows whitespace, as in a parse of the content alone (`wrapsRender`).
