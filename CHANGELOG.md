@@ -60,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons treating a `>` four columns into a paragraph's continuation line as a quote marker: Bold on `>= 5` in an indented line gave `>**= 5**`. The `>` is now part of the text, and Strikethrough before a lone backslash on such a line inserts its empty pair instead of wrapping the paragraph.
 - Toolbar Bold and Italic buttons turning a line into a horizontal rule: after `** ` or `__ `, the empty pair made `** **`, which renders a rule that a second click couldn't remove. Nothing is inserted there now.
 - Toolbar Bold button reading a run of stars as its own empty pair when the stars belong to a bold span with text: in `(****( x(*=****=`, a cursor in the first run removed two stars instead of the bold. The bold now reads and comes off.
+- Toolbar style buttons leaving escapes that change the text after the style is removed: Code on `` `a `` in `` `a``b `escaped the stray backticks, and the second click left` `a\`\`b ``, where they formed new code. Escapes are now used only where the text renders the same without the pair; Code takes the stray backticks into the span instead.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

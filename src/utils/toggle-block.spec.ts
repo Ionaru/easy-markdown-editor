@@ -4664,15 +4664,6 @@ describe("pairs that never render", () => {
             "*a*__b__",
         ],
         [
-            "a cursor after an underscore run inside an italic",
-            "___c_.<b>=_!",
-            [8, 8],
-            "__",
-            "__\\___c_.<b>=___!",
-            [0, 16],
-            "\\___c_.<b>=_!",
-        ],
-        [
             "an italic that merges into a pair that parses",
             "say *a* __b__ now",
             [4, 13],
@@ -4714,6 +4705,7 @@ describe("pairs that never render", () => {
         ["a star italic next to an emoji and a slash", "*a*😀_*/*", [0, 0], "**"],
         ["a star pair split over two lines", "**x*\n*(***)", [8, 8], "**"],
         ["a bare bullet marker", "*", [0, 0], "*"],
+        ["a cursor after an underscore run inside an italic", "___c_.<b>=_!", [8, 8], "__"],
     ])(
         "must insert nothing and keep the selection for %s",
         (_name, document, [anchor, head], style) => {
@@ -7461,6 +7453,180 @@ describe("star runs split between marks", () => {
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedSecond);
             expect(editor.state.selection.ranges.length).toBe(1);
+        },
+    );
+});
+
+describe("escapes that round-trip", () => {
+    type Span = [number, number] | null;
+
+    it.each<
+        [string, string, [number, number][], string, Span, string, [number, number][], Span, string]
+    >([
+        [
+            "Code on a word before a stray backtick pair",
+            "`a``b",
+            [[0, 2]],
+            "`",
+            null,
+            "``` `a``b ```",
+            [[0, 13]],
+            [0, 13],
+            "`a``b",
+        ],
+        [
+            "Code on a cursor next to a stray backtick pair",
+            "`a``b",
+            [[1, 1]],
+            "`",
+            null,
+            "``` `a``b ```",
+            [[0, 13]],
+            [0, 13],
+            "`a``b",
+        ],
+        [
+            "Code on a word after a stray backtick pair",
+            "x `a``",
+            [[2, 4]],
+            "`",
+            null,
+            "x ``` `a`` ```",
+            [[2, 14]],
+            [2, 14],
+            "x `a``",
+        ],
+        [
+            "Bold at a cursor after an underscore run inside an italic",
+            "___c_.<b>=_!",
+            [[8, 8]],
+            "__",
+            null,
+            "___c_.<b>=_!",
+            [[8, 8]],
+            null,
+            "___c_.<b>=_!",
+        ],
+        [
+            "Bold in an autolink with an underscore run",
+            "http://x.y__-http://x.y</b>",
+            [[12, 12]],
+            "__",
+            null,
+            "http://x.y__-http://x.y</b>",
+            [[12, 12]],
+            null,
+            "http://x.y__-http://x.y</b>",
+        ],
+        [
+            "Italic with ten ranges that each get their own pair",
+            "](u)!**😀==x __.*.-)`` .2****😀**!</b>__",
+            [
+                [0, 0],
+                [3, 3],
+                [9, 12],
+                [14, 16],
+                [19, 19],
+                [20, 20],
+                [26, 29],
+                [32, 32],
+                [34, 35],
+                [37, 40],
+            ],
+            "*",
+            null,
+            "](*u*)!***😀==x* __..-)`` .2***😀**!*</b>__*",
+            [
+                [0, 0],
+                [2, 5],
+                [9, 16],
+                [18, 20],
+                [22, 22],
+                [23, 23],
+                [28, 31],
+                [34, 34],
+                [36, 44],
+            ],
+            null,
+            "*](u)!**😀==x __..-)`` .2**😀\\**!</b>__",
+        ],
+        [
+            "Italic on a star between two digits",
+            "2*3",
+            [[1, 2]],
+            "*",
+            null,
+            "*2\\*3*",
+            [[0, 6]],
+            [0, 6],
+            "2\\*3",
+        ],
+        [
+            "a configured = before a word",
+            "=a",
+            [[1, 2]],
+            "==",
+            null,
+            "\\===a==",
+            [[2, 7]],
+            [2, 7],
+            "\\=a",
+        ],
+        [
+            "a configured ~ before a word",
+            "a ~b",
+            [[3, 4]],
+            "~",
+            null,
+            "a \\~~b~",
+            [[4, 7]],
+            [4, 7],
+            "a \\~b",
+        ],
+        [
+            "Code on a finished code span",
+            "Use `code` here",
+            [[4, 10]],
+            "`",
+            [4, 10],
+            "Use code here",
+            [[4, 8]],
+            null,
+            "Use `code` here",
+        ],
+    ])(
+        "must toggle %s so that it reads and restores",
+        (
+            _name,
+            document,
+            ranges,
+            style,
+            checkedBefore,
+            expectedDocument,
+            expectedRanges,
+            activeAfter,
+            expectedAgain,
+        ) => {
+            expect.assertions(5);
+
+            const [first] = ranges;
+            const editor =
+                ranges.length === 1 && first
+                    ? getEditor(document, { anchor: first[0], head: first[1] })
+                    : getMultiEditor(document, ranges);
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(checkedBefore);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual(
+                expectedRanges,
+            );
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedAgain);
         },
     );
 });

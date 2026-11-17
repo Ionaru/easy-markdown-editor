@@ -7,6 +7,7 @@
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import { language } from "@codemirror/language";
 import { EditorState, type Line } from "@codemirror/state";
+import type { MarkdownParser } from "@lezer/markdown";
 
 import {
     contentLead,
@@ -293,8 +294,9 @@ const isAtEmptyPoint = (state: EditorState, cursor: number): boolean => {
  * can't parse, `*(a)*` can), and when unmatched markers in the token break that, only over the
  * letters that touch it. Last come the target's whole lines, then its whole block. Markers the
  * parser doesn't know (`==`) widen the same way, short of the lines, until GFM's flanking rules
- * read their pair (R3k: `==(==a)` can't pair, `==(a)==` can). When none parses, the plain pair
- * comes back marked `unread`.
+ * read their pair (R3k: `==(==a)` can't pair, `==(a)==` can). A wrap's escapes must leave the
+ * text rendering as before once the pair comes off (R7c, `escapesKeep`), or a wider or unescaped
+ * option goes first. When none parses, the plain pair comes back marked `unread`.
  */
 export const wrapTarget = (
     state: EditorState,
@@ -335,7 +337,8 @@ export const wrapTarget = (
                 const wrap = planWrap(state, tree, block, option, characters, escape);
                 // An empty code pair that would open a fence is no option (R4f).
                 if (wrap.unread) continue;
-                if (wrapsRender(state, block, [wrap], characters, exact)[0]) return wrap;
+                if (!wrapsRender(state, block, [wrap], characters, exact)[0]) continue;
+                if (escapesKeep(state, tree, block, wrap, characters)) return wrap;
             }
         }
     }
@@ -354,7 +357,8 @@ export const wrapTarget = (
         for (const escape of escapes) {
             for (const shortest of styleOf(characters) === "code" ? [false, true] : [false]) {
                 const wrap = planWrap(state, tree, block, option, characters, escape, shortest);
-                if (!wrap.unread && wrapsRender(state, block, [wrap], characters)[0]) return wrap;
+                if (wrap.unread || !wrapsRender(state, block, [wrap], characters)[0]) continue;
+                if (escapesKeep(state, tree, block, wrap, characters)) return wrap;
             }
         }
     }
@@ -365,11 +369,145 @@ export const wrapTarget = (
         for (const escape of escapes) {
             if (!planWrap(state, tree, block, option, characters, escape).merged.length) continue;
             const wrap = planWrap(state, tree, block, option, characters, escape, false, true);
-            if (!wrap.unread && wrapsRender(state, block, [wrap], characters)[0]) return wrap;
+            if (wrap.unread || !wrapsRender(state, block, [wrap], characters)[0]) continue;
+            if (escapesKeep(state, tree, block, wrap, characters)) return wrap;
         }
     }
     // No pair at all rather than one that never reads (R4f).
     return { ...plain, unread: true };
+};
+
+/**
+ * Lezer's subscript and superscript, which the toolbar reads as text (R2h): an escape that ends
+ * one changes nothing it reads, nor does an escape only one holds (`~a\ b~`'s escaped space).
+ */
+const SCRIPT_NODES = new Set(["Subscript", "Superscript", "SubscriptMark", "SuperscriptMark"]);
+
+/** The editor's grammar without subscript and superscript, as the preview reads the text. */
+let previewParser: MarkdownParser | null = null;
+
+/**
+ * A block's content as `wrapsRender` builds it (continuation lines' prefixes left out, a lazy
+ * underline escaped, a no-break space before the first line) without the text in `cuts` and with a
+ * backslash before each position in `escapes`, and the offsets in the text of the backslashes it
+ * adds (`lazy`: the lazy underlines').
+ */
+const escapedContent = (
+    state: EditorState,
+    block: Span,
+    escapes: number[],
+    cuts: Span[],
+): { text: string; added: number[]; lazy: number[] } => {
+    const edits = [
+        ...cuts.map((cut) => ({ ...cut, insert: "" })),
+        ...[...new Set(escapes)].map((at) => ({ from: at, to: at, insert: "\\" })),
+    ].sort((x, y) => x.from - y.from || x.to - y.to);
+    const added: number[] = [];
+    const lazy: number[] = [];
+    // A no-break space at the start in any case: the content is inline text (a table row's `*`
+    // alone would read as a bullet), and both readings compared get it.
+    let text = contentLead(state, block) || "\u00a0";
+    let next = 0;
+    for (let line = state.doc.lineAt(block.from); ; line = state.doc.line(line.number + 1)) {
+        let position = lineContentStart(state, block, line);
+        const end = Math.min(line.to, block.to);
+        if (line.from > block.from) text += "\n" + continuationLead(state, block, line);
+        while (next < edits.length && (edits[next]?.from ?? 0) < position) next++;
+        // A lazy underline keeps its escape, unless one of `escapes` stands there.
+        const underline = line.from > block.from && isLazyUnderline(state, block, line);
+        if (underline && !escapes.includes(position)) {
+            added.push(text.length);
+            lazy.push(text.length);
+            text += "\\";
+        }
+        for (let edit = edits[next]; edit && edit.from <= end; edit = edits[++next]) {
+            text += state.sliceDoc(position, Math.max(position, edit.from));
+            position = Math.max(position, edit.to);
+            if (edit.insert) added.push(text.length);
+            text += edit.insert;
+        }
+        text += state.sliceDoc(position, end);
+        if (line.to >= block.to) break;
+    }
+    text += underlineAfter(state, block);
+    return { text, added, lazy };
+};
+
+/**
+ * What a block's content renders as: its nodes (with each offset taken back past the
+ * backslashes in `added`, which must each start an escape) and, for markers the parser doesn't
+ * know, their text pairs, read without the backslashes in `lazy` (a lazy underline's `===` is one
+ * run, which pairs with nothing, R3k); read by the editor's grammar (subscripts and superscripts
+ * as text) or, with `preview`, without them. Null when a backslash in `added` escapes nothing.
+ */
+const renderShape = (
+    { text, added, lazy }: { text: string; added: number[]; lazy: number[] },
+    characters: string,
+    preview: boolean,
+): string | null => {
+    const back = (offset: number) => offset - added.filter((at) => at < offset).length;
+    const owned = new Set(added);
+    const nodes: string[] = [];
+    const literal: Span[] = [];
+    let scripts = 0;
+    const editor = markdownLanguage.parser as MarkdownParser;
+    previewParser ??= editor.configure({ remove: ["Subscript", "Superscript"] });
+    (preview ? previewParser : editor).parse(text).iterate({
+        enter: (ref) => {
+            if (ref.name === "Escape" && owned.delete(ref.from)) return false;
+            if (LITERAL_NODES.has(ref.name)) literal.push({ from: ref.from, to: ref.to });
+            if (SCRIPT_NODES.has(ref.name)) scripts++;
+            else if (!(scripts && ref.name === "Escape")) {
+                nodes.push(`${ref.name}:${back(ref.from)}-${back(ref.to)}`);
+            }
+        },
+        leave: (ref) => {
+            if (SCRIPT_NODES.has(ref.name)) scripts--;
+        },
+    });
+    if (owned.size) return null;
+    if (!isMarkdownMarker(characters)) {
+        // Offsets in the text without the lazy backslashes, and back.
+        const without = (offset: number) => offset - lazy.filter((at) => at < offset).length;
+        const within = (offset: number) => {
+            let at = offset;
+            for (const skipped of lazy) if (skipped <= at) at++;
+            return at;
+        };
+        let bare = text;
+        for (const at of [...lazy].reverse()) bare = bare.slice(0, at) + bare.slice(at + 1);
+        const spans = literal.map((span) => ({ from: without(span.from), to: without(span.to) }));
+        for (const [open, close] of markerTextPairs(bare, spans, characters)) {
+            nodes.push(`pair:${back(within(open))}-${back(within(close))}`);
+        }
+    }
+    return nodes.join(" ");
+};
+
+/**
+ * Whether a wrap's escapes leave its block rendering as before once the pair comes off (R7c): a
+ * backslash before a backtick still lets the run close a code span (`` `a\`\`b `` holds code
+ * that `` `a``b `` doesn't), so such an escape is no option. Where Lezer's subscript reads the
+ * text otherwise than the preview (`*~a*` is italic only without it; `~a</b>~` holds a tag only
+ * without it), escapes that keep either reading as it was are kept.
+ */
+const escapesKeep = (
+    state: EditorState,
+    tree: Tree,
+    block: Span,
+    wrap: Wrap,
+    characters: string,
+): boolean => {
+    if (!wrap.escapes.length || !state.facet(language)) return true;
+    // The pairs the new one merges are gone either way (R3d).
+    const cuts = wrap.merged.flatMap(({ open, close }) => [open, close]);
+    const plain = escapedContent(state, block, [], cuts);
+    const escaped = escapedContent(state, block, wrap.escapes, cuts);
+    return [false, true].some((preview) => {
+        const key = `shape ${preview} ${characters} ${block.from}-${block.to} ${JSON.stringify(cuts)}`;
+        const before = cached(state, tree, key, () => renderShape(plain, characters, preview));
+        return renderShape(escaped, characters, preview) === before;
+    });
 };
 
 /** How many spans around a target the last option of `wrapTarget` tries. */

@@ -478,7 +478,7 @@ const planChanges = (
                 const [step] = add.steps;
                 if (add.steps.length === 1 && step?.add?.unread) step.add = null;
             }
-            adds = finalPairs(state, tree, adds, characters, solo);
+            adds = finalPairs(state, tree, adds, characters, solo, steps);
             outsidePairs(state, tree, adds);
             break;
         }
@@ -554,7 +554,8 @@ const planChanges = (
  * targets. Left to right, each target then gets its pair (one around the union with the kept
  * pairs it would touch) when that pair holds with the pairs kept so far and breaks none of them;
  * the targets left out get another pass while one adds a pair, and none in the end. An empty
- * code pair takes a length the pairs kept so far don't use (R3g).
+ * code pair takes a length the pairs kept so far don't use (R3g). A pair that doesn't fit goes in
+ * when it fits with the markers of the pairs other ranges remove (`steps`) gone, as they will be.
  */
 const finalPairs = (
     state: EditorState,
@@ -562,8 +563,24 @@ const finalPairs = (
     adds: { steps: Step[]; target: Span }[],
     characters: string,
     solo: SoloWraps,
+    steps: Step[],
 ): { steps: Step[]; target: Span }[] => {
     const result: { steps: Step[]; target: Span }[] = [];
+    // The text the removals delete, found once.
+    let removed: Span[] | null = null;
+    const removedIn = (block: Span): Span[] => {
+        if (!removed) {
+            const pairs = new Map<string, Pair>();
+            for (const step of steps) {
+                const pair = step.remove;
+                if (!pair) continue;
+                const redundant = redundantPairs(state, tree, step.part.block, pair);
+                for (const each of [pair, ...redundant]) pairs.set(pairKey(each), each);
+            }
+            removed = [...pairs.values()].flatMap((pair) => removalSpans(state, pair));
+        }
+        return removed.filter((span) => block.from <= span.from && span.to <= block.to);
+    };
     const wrapOf = (add: { steps: Step[] }) => add.steps[0]?.add ?? null;
     for (const [key, indexes] of groupByBlock(adds)) {
         const group = indexes.flatMap((index) => adds[index] ?? []);
@@ -633,16 +650,31 @@ const finalPairs = (
             const rest = kept.filter((other) => !touching.includes(other));
             if (rest.some(touches)) return false;
             const others = rest.map((other) => other.wrap);
-            const fits = (candidate: Wrap, strict: boolean): boolean => {
-                const before = wrapsRender(state, block, others, characters);
-                const after = wrapsRender(state, block, [...others, candidate], characters);
+            const fitsWith = (candidate: Wrap, strict: boolean, cuts: Span[]): boolean => {
+                const before = wrapsRender(state, block, others, characters, false, cuts);
+                const after = wrapsRender(
+                    state,
+                    block,
+                    [...others, candidate],
+                    characters,
+                    false,
+                    cuts,
+                );
                 // An empty pair `emptyPairReads` let in may not hold on its own; it only must
                 // not break, nor be broken by, the others.
                 if (!after[others.length]) {
                     if (strict) return false;
-                    if (wrapsRender(state, block, [candidate], characters)[0]) return false;
+                    if (wrapsRender(state, block, [candidate], characters, false, cuts)[0]) {
+                        return false;
+                    }
                 }
                 return !before.some((holds, index) => holds && !after[index]);
+            };
+            // A pair that only fits once the other ranges' removals are done goes in too.
+            const fits = (candidate: Wrap, strict: boolean): boolean => {
+                if (fitsWith(candidate, strict, [])) return true;
+                const cuts = removedIn(block);
+                return cuts.length > 0 && fitsWith(candidate, strict, cuts);
             };
             if (wrap.from === wrap.to && styleOf(characters) === "code") {
                 // An empty code pair takes a run no new pair's marker has; another empty pair
