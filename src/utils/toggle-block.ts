@@ -1,5 +1,6 @@
 import { isolateHistory } from "@codemirror/commands";
 import { markdownLanguage } from "@codemirror/lang-markdown";
+import { ensureSyntaxTree, syntaxTree, syntaxTreeAvailable } from "@codemirror/language";
 import {
     type ChangeSet,
     type ChangeSpec,
@@ -18,6 +19,7 @@ import {
     isLazyUnderline,
     isStarRule,
     lineContentStart,
+    parseStart,
     type Part,
     readingTreeFor,
     treeFor,
@@ -871,13 +873,23 @@ const outsideMarker = (
 };
 
 /**
+ * Whether `tree` is the parser's own tree and reaches `to`: the syntax tree, or the newer one a
+ * toggle got by waiting for the parser (the state keeps the older one until the next update). A
+ * region parse's tree is neither.
+ */
+const parserTreeReaches = (state: EditorState, tree: Tree, to: number): boolean =>
+    tree.length >= to &&
+    (tree === syntaxTree(state) ||
+        (syntaxTreeAvailable(state, to) && tree === ensureSyntaxTree(state, to, 0)));
+
+/**
  * Whether the toolbar's empty pair at a point outside any block's content reads there once it is
  * in place. The line may join a paragraph next to it (R2c: a blank line, or a blank quote line
  * under a list item, takes text as a lazy continuation), where the pair could land in a code span
  * or pair with a stray run into a span with text whose marker the cursor sits in (R2d), or go on
  * an indented code block above (rule 10). Joining an HTML block above, or making an indented line
- * code, is the toolbar's empty pair still (R3h). The top-level blocks around the line are parsed
- * with the pair in place, within `PARTNER_REACH` of it, and with `edits` (other ranges' changes).
+ * code, is the toolbar's empty pair still (R3h). The blocks around the line are parsed with the
+ * pair in place, within `PARTNER_REACH` of it, and with `edits` (other ranges' changes).
  */
 const readsOutside = (
     state: EditorState,
@@ -887,12 +899,20 @@ const readsOutside = (
     edits: Edit[] = [],
 ): boolean => {
     const line = state.doc.lineAt(at);
+    // From where the syntax tree shows a parse reads the line as the document does (the block
+    // above it, or past a fence that starts further back, R7a), else from `PARTNER_REACH` above
+    // it, down to the next blank line: the lines below may all join the paragraph (empty list
+    // items under it are lazy text). Past the syntax tree (a region parse's tree), from the
+    // top-level block above, within that reach.
+    const reach = Math.max(0, line.from - PARTNER_REACH);
     const above = line.from > 0 ? tree.topNode.childBefore(line.from) : null;
-    const reach = (position: number) =>
-        Math.min(Math.max(position, line.from - PARTNER_REACH), line.to + PARTNER_REACH);
-    // From the top-level block above (a fence above starts there), down to the next blank line:
-    // the lines below may all join the paragraph (empty list items under it are lazy text).
-    const from = state.doc.lineAt(reach(Math.min(line.from, above?.from ?? line.from))).from;
+    const top = Math.max(reach, Math.min(line.from, above?.from ?? line.from));
+    const begin = parserTreeReaches(state, tree, line.to)
+        ? parseStart(state, tree, line.from, reach)
+        : { from: state.doc.lineAt(top).from, carried: [] };
+    const from = begin?.from ?? state.doc.lineAt(reach).from;
+    // A list item's marker carried into the parse's first line, then the other ranges' changes.
+    const changes = [...(begin?.carried ?? []), ...edits];
     let last = line;
     while (last.number < state.doc.lines && last.to < line.to + PARTNER_REACH) {
         const next = state.doc.line(last.number + 1);
@@ -900,11 +920,11 @@ const readsOutside = (
         last = next;
     }
     const to = last.to;
-    const before = sliceEdited(state, from, at, edits);
-    const text = before + marker + marker + sliceEdited(state, at, to, edits);
+    const before = sliceEdited(state, from, at, changes);
+    const text = before + marker + marker + sliceEdited(state, at, to, changes);
     const parsed = markdownLanguage.parser.parse(text);
     const cursor = before.length + marker.length;
-    const start = sliceEdited(state, from, line.from, edits).length;
+    const start = sliceEdited(state, from, line.from, changes).length;
     for (let node: SyntaxNode | null = parsed.resolveInner(cursor, 1); node; node = node.parent) {
         if (node.name === "InlineCode") return false;
         if (CODE_BLOCKS.has(node.name) && node.from < start) return false;

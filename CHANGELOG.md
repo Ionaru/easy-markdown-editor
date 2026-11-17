@@ -51,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons putting the pair on a list marker's line when the item's text starts on the next line and the cursor was in a nested empty item's marker (`- -`) or in a quote marker before the list (`> -`). The pair now wraps the item's text below in both cases.
 - Toolbar style buttons slowing down typing on a very long line: with a 3 MB paragraph at the end of a large document, every keystroke spent about 750 ms reading the buttons' state before the background parse arrived. The state is now read from a window of the line around the cursor.
 - Toolbar style buttons with several cursors breaking an empty pair on a blank line: with one cursor in the code span `` `a`` b` `` and one on the blank line below, Code removed the span, and its freed backticks turned the blank line's new pair into code with text. The span now stays until both cursors' pairs come off together, and an empty pair that other cursors' changes would break is not inserted.
+- Toolbar style buttons inserting nothing on the blank line under a long code block: with the cursor under a fenced block of about 140 lines or more (also in a quote or a list item), Bold and the other style buttons left the line empty. The empty pair now goes in and reads, as it does under a shorter block.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

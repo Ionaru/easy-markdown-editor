@@ -6114,3 +6114,107 @@ describe("blank-line empty pairs with several ranges", () => {
         },
     );
 });
+
+describe("empty pairs under long code blocks", () => {
+    it.each<
+        [
+            name: string,
+            document: string,
+            at: number,
+            style: string,
+            pair: string,
+            cursor: number,
+            active: [number, number],
+        ]
+    >([
+        [
+            "a backtick fence of 2005 lines",
+            "```\n" + "x\n".repeat(2005) + "```\n\n",
+            4019,
+            "**",
+            "****",
+            4021,
+            [4019, 4023],
+        ],
+        [
+            "a backtick fence of 2005 lines with a code pair",
+            "```\n" + "x\n".repeat(2005) + "```\n\n",
+            4019,
+            "`",
+            "``",
+            4020,
+            [4019, 4021],
+        ],
+        [
+            "a tilde fence of 2005 lines",
+            "~~~\n" + "x\n".repeat(2005) + "~~~\n\n",
+            4019,
+            "~~",
+            "~~~~",
+            4021,
+            [4019, 4023],
+        ],
+        [
+            "a fence of 1400 lines in a quote",
+            "> ```\n" + "> x\n".repeat(1400) + "> ```\n>",
+            5613,
+            "**",
+            "****",
+            5615,
+            [5613, 5617],
+        ],
+        [
+            "a fence of 1400 lines in a list item",
+            "- ```\n" + "  x\n".repeat(1400) + "  ```\n- ",
+            5614,
+            "**",
+            "****",
+            5616,
+            [5614, 5618],
+        ],
+        [
+            "a fence of 1995 lines, within reach",
+            "```\n" + "x\n".repeat(1995) + "```\n\n",
+            3999,
+            "**",
+            "****",
+            4001,
+            [3999, 4003],
+        ],
+        ["a short blank line between paragraphs", "a\n\nc", 2, "**", "****", 4, [2, 6]],
+    ])("must insert the pair under %s", (_name, document, at, style, pair, cursor, active) => {
+        expect.assertions(6);
+
+        const editor = getEditor(document, { anchor: at });
+        expect(checkBlock(editor, style)).toBeNull();
+
+        toggleBlock(editor, style);
+        expect(editor.state.doc.toString()).toBe(document.slice(0, at) + pair + document.slice(at));
+        expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+            [cursor, cursor],
+        ]);
+        const found = checkBlock(editor, style);
+        expect(found === null ? null : [found.from, found.to]).toEqual(active);
+
+        toggleBlock(editor, style);
+        expect(editor.state.doc.toString()).toBe(document);
+        expect(checkBlock(editor, style)).toBeNull();
+    });
+
+    it("must insert the pair on a trailing blank line after text", () => {
+        expect.assertions(5);
+
+        const document = "Some text\n\n";
+        const editor = getEditor(document, { anchor: 11 });
+        expect(checkBlock(editor, "*")).toBeNull();
+
+        toggleBlock(editor, "*");
+        expect(editor.state.doc.toString()).toBe("Some text\n\n**");
+        expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([[12, 12]]);
+        const found = checkBlock(editor, "*");
+        expect(found === null ? null : [found.from, found.to]).toEqual([11, 13]);
+
+        toggleBlock(editor, "*");
+        expect(editor.state.doc.toString()).toBe(document);
+    });
+});

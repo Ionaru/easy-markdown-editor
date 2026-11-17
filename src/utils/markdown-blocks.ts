@@ -500,6 +500,20 @@ const REGION_AHEAD = 3000;
 /** Lines a region parse looks ahead for the end of the block around a range. */
 const REGION_LINES = 1000;
 
+/**
+ * Text that stands in for part of the document in a bounded parse, as long as what it replaces so
+ * that positions stay: a list item's marker in the indentation of the line a parse starts at.
+ */
+export interface Carried extends Span {
+    insert: string;
+}
+
+/** Where a bounded parse starts, and what it carries of the blocks it starts inside. */
+export interface ParseStart {
+    from: number;
+    carried: Carried[];
+}
+
 /** The last region parse, by document: checkBlock runs on every update while the parser works. */
 const regions = new WeakMap<object, { from: number; to: number; tree: Tree }>();
 
@@ -568,6 +582,198 @@ const regionTree = (state: EditorState, tree: Tree, range: Span): Tree => {
     }
     return parseRegion(state, tree, parser, from, last.to);
 };
+
+/** Blocks a bounded parse can start inside of: their lines carry their markers, or it carries them. */
+const START_INSIDE = new Set(["Blockquote", "BulletList", "OrderedList", "ListItem"]);
+
+/** Blocks a line right under them can go on once it holds text (lazily, as a row, as a title). */
+const GOES_ON = new Set(["Paragraph", "Task", "Table", "LinkReference"]);
+
+/**
+ * Where a bounded parse that reads the line of a position as the tree does can start, no further
+ * back than `reach` (R7a): at the line of the outermost block above or around the line that starts
+ * within reach; past a block that starts further back and ends above the line, on the line after it
+ * (or after the outermost block around it that ends there too); inside list items that start
+ * further back, carrying their markers (`carry`). In a paragraph (or setext heading) that starts
+ * further back, or on a blank line right under a paragraph that does (the toolbar's empty pair
+ * there may go on it), at a line of the paragraph within reach (`paragraphLine`). Null where the
+ * line lies in another block that starts further back, or is blank right under a table or link
+ * definition that does. Blocks that start on the line itself don't count: with the toolbar's pair
+ * in it, the line may read as another block (`1.` with a pair after it is no list marker, and may
+ * go on the block above).
+ */
+export const parseStart = (
+    state: EditorState,
+    tree: Tree,
+    position: number,
+    reach: number,
+): ParseStart | null => {
+    const line = state.doc.lineAt(position);
+    // The blocks around the start that it goes into, and the list items among them.
+    const path: SyntaxNode[] = [];
+    const items = (blocks = path) => blocks.filter((block) => block.name === "ListItem");
+    // A start at a line of a paragraph up to `last` (`paragraphLine`): the paragraph that holds the
+    // line or ends right above it, or the one before a start where no line fits the columns of the
+    // list items around (`carry`).
+    const inParagraph = (block: SyntaxNode | null, last = line): ParseStart | null =>
+        block && PARAGRAPHS.test(block.name) ? paragraphLine(state, items(), reach, last) : null;
+    let node = tree.topNode;
+    for (;;) {
+        const child = blockBefore(node.childBefore(line.from));
+        if (!child) return carry(state, items(), line.from, line);
+        if (state.doc.lineAt(child.from).from >= reach) {
+            // At the child, or a block before it within reach whose first line fits the columns
+            // of the list items around (code in an item doesn't), or in a paragraph before those.
+            let block: SyntaxNode | null = child;
+            for (; block; block = blockBefore(block.prevSibling)) {
+                const start = state.doc.lineAt(block.from).from;
+                if (start < reach) break;
+                const found = carry(state, items(), start, line);
+                if (found) return found;
+            }
+            return inParagraph(block, block ? state.doc.lineAt(block.to) : line);
+        }
+        if (START_INSIDE.has(child.name)) {
+            path.push(child);
+            node = child;
+            continue;
+        }
+        if (child.to >= line.from) return inParagraph(child);
+        // A block ends where the tree shows, but a blank line right under it (where the toolbar's
+        // empty pair goes) may go on it once it holds text, as may a blank quote line in its quote.
+        const last = state.doc.lineAt(child.to);
+        const quotes = (text: string) => /^(?:[ \t]*>)*/.exec(text)?.[0].split(">").length ?? 1;
+        const blank =
+            /^(?:[ \t]*>)*[ \t]*$/.test(line.text) && quotes(line.text) <= quotes(last.text);
+        if (GOES_ON.has(child.name) && blank && last.number + 1 === line.number) {
+            return child.name === "Table" || child.name === "LinkReference"
+                ? null
+                : inParagraph(child, last);
+        }
+        // The lines between are blank: the parse may start at any of them, after the blocks around
+        // the child that end above the line too, in the list items around those. (A partial tree
+        // that stops above the line cuts the blocks around its end short: they may go on.)
+        const covered = tree.length > line.from;
+        const ended = covered ? path.findIndex((block) => block.to < line.from) : -1;
+        const outer = ended < 0 ? child : (path[ended] ?? child);
+        const after = Math.max(state.doc.lineAt(outer.to).to + 1, state.doc.lineAt(reach).from);
+        const around = ended < 0 ? items() : items(path.slice(0, ended));
+        return carry(state, around, after, line) ?? inParagraph(child, last);
+    }
+};
+
+/** Leaf blocks a bounded parse can start in the middle of, at a line of plain text. */
+const PARAGRAPHS = /^(?:Paragraph|Task|SetextHeading[12])$/;
+
+/** The block a node is, or the last one before it when it is a quote's or list item's marker. */
+const blockBefore = (node: SyntaxNode | null): SyntaxNode | null => {
+    let block = node;
+    const mark = (node: SyntaxNode) => node.name === "QuoteMark" || node.name === "ListMark";
+    while (block && mark(block)) block = block.prevSibling;
+    return block;
+};
+
+/**
+ * The first line of a paragraph from `reach` to `line` that reads as paragraph text on its own, in
+ * the list items it carries: after quote markers and at most three spaces, a letter (which starts
+ * no block syntax); or a word start in a line that starts before `reach`. A span crossing that
+ * start reads wrong until the parser gets there (R4a).
+ */
+const paragraphLine = (
+    state: EditorState,
+    items: SyntaxNode[],
+    reach: number,
+    line: Line,
+): ParseStart | null => {
+    for (let at = state.doc.lineAt(reach); at.number <= line.number;) {
+        // In a line that starts further back, at a word start within reach, as `lineWindow` does
+        // (outside list items, whose context that start would lose).
+        const long = at.from < reach && !items.length;
+        const word = long ? /(?<=\s)\p{L}/u.exec(state.sliceDoc(reach, at.to)) : null;
+        if (word) return { from: reach + word.index, carried: [] };
+        if (at.from >= reach) {
+            const start = carry(state, items, at.from, at);
+            const after = start?.carried.at(-1)?.to ?? at.from;
+            const plain = /^(?: {0,3}>)* {0,3}\p{L}/u.test(state.sliceDoc(after, at.to));
+            if (start && start.carried.length === items.length && plain) return start;
+        }
+        if (at.number === state.doc.lines) break;
+        at = state.doc.line(at.number + 1);
+    }
+    return null;
+};
+
+/** Where a list item's marker sits on its first line, and the columns its content is indented. */
+interface ItemMark {
+    column: number;
+    width: number;
+    text: string;
+}
+
+const itemMark = (state: EditorState, item: SyntaxNode): ItemMark | null => {
+    const mark = item.getChild("ListMark");
+    if (!mark) return null;
+    const first = state.doc.lineAt(mark.from);
+    const rest = state.sliceDoc(mark.to, first.to);
+    if (/\t/.test(state.sliceDoc(first.from, mark.to)) || /^ *\t/.test(rest)) return null;
+    const spaces = /^ */.exec(rest)?.[0].length ?? 0;
+    // The content starts one space after the marker when more than four or none follow it.
+    const gap = spaces === rest.length || spaces > 4 ? 1 : spaces;
+    const column = mark.from - first.from;
+    return { column, width: mark.to - mark.from + gap, text: state.sliceDoc(mark.from, mark.to) };
+};
+
+/**
+ * A parse start inside list items that start further back: the first line from `from` that isn't
+ * blank gets each item's marker in its indentation, so it reads in the items (indented by four on
+ * its own, it would be code), when its text starts right at the innermost item's content column
+ * (each item at the content column of the one around it). When that line comes after `last` (the
+ * position's line is blank) and is indented less than that, it isn't in the items and nothing is
+ * carried. Null when it doesn't fit otherwise (a tab in the indentation, a line indented past the
+ * content, such as code, or one up to `last` indented less).
+ */
+const carry = (
+    state: EditorState,
+    items: SyntaxNode[],
+    from: number,
+    last: Line,
+): ParseStart | null => {
+    if (!items.length) return { from, carried: [] };
+    const marks: ItemMark[] = [];
+    for (const item of items) {
+        const mark = itemMark(state, item);
+        if (!mark || (marks.length && mark.column !== marksEnd(marks))) return null;
+        marks.push(mark);
+    }
+    const end = marksEnd(marks);
+    for (let line = state.doc.lineAt(from); ; line = state.doc.line(line.number + 1)) {
+        if (line.text.trim()) {
+            // Spaces as wide as the items' indentation, then the text.
+            const head = line.text.slice(0, end + 1);
+            const fits = head.length === end + 1 && /^ *[^ \t]$/.test(head);
+            if (fits) return { from, carried: carriedMarks(line, marks) };
+            const outside = /[^ ]/.test(line.text.slice(0, end));
+            return line.number > last.number && outside ? { from, carried: [] } : null;
+        }
+        if (line.number === state.doc.lines || line.to - from > REGION_BACK) {
+            return line.number >= last.number ? { from, carried: [] } : null;
+        }
+    }
+};
+
+/** The content column of the innermost of nested items. */
+const marksEnd = (marks: ItemMark[]): number => {
+    const inner = marks.at(-1);
+    return inner ? inner.column + inner.width : 0;
+};
+
+/** The items' markers in a line's indentation, each padded to its content column. */
+const carriedMarks = (line: Line, marks: ItemMark[]): Carried[] =>
+    marks.map((mark) => ({
+        from: line.from + mark.column,
+        to: line.from + mark.column + mark.width,
+        insert: mark.text.padEnd(mark.width),
+    }));
 
 /**
  * The part of a long line a region parse takes around a range, when the line runs on past the
