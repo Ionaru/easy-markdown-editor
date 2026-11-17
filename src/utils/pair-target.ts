@@ -12,6 +12,7 @@ import {
     contentLead,
     continuationLead,
     isLazyUnderline,
+    isWindowStart,
     lineContentStart,
     type Part,
     trimPart,
@@ -1144,8 +1145,11 @@ export const wrapsRender = (
     text += underlineAfter(state, block);
     // A marker or escape in a line of a paragraph or heading that GFM reads as a table's header
     // or delimiter row (rule 9, R2a: Lezer read the lines as text, a setext heading's, and splits
-    // the blocks around them anew once a row's cells change). A table cell is one line.
-    const oneLine = state.doc.lineAt(block.from).number === state.doc.lineAt(block.to).number;
+    // the blocks around them anew once a row's cells change). A table cell is one line; a block
+    // that a long line's window starts (R7a) goes on from lines before it.
+    const oneLine =
+        state.doc.lineAt(block.from).number === state.doc.lineAt(block.to).number &&
+        !isWindowStart(state, block.from);
     const inTableRow = (position: number): boolean => {
         if (oneLine) return false;
         const line = state.doc.lineAt(position);

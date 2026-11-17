@@ -1,6 +1,7 @@
 import { history, redo, undo, undoDepth } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { EditorSelection, EditorState } from "@codemirror/state";
+import { Language, syntaxTree } from "@codemirror/language";
+import { EditorSelection, EditorState, type StateField } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 // eslint-disable-next-line @typescript-eslint/no-shadow
 import { describe, expect, it } from "vite-plus/test";
@@ -6216,5 +6217,385 @@ describe("empty pairs under long code blocks", () => {
 
         toggleBlock(editor, "*");
         expect(editor.state.doc.toString()).toBe(document);
+    });
+});
+
+describe("blocks around the cursor before the parse", () => {
+    // A tree "stopped at k": the parser's partial tree, as CodeMirror keeps it while it parses
+    // in the background, with the wait for the parser made to fail. Applied again after every
+    // dispatch, as a large document looks while the background parse hasn't reached the cursor.
+    interface LanguageField {
+        tree: ReturnType<typeof syntaxTree>;
+        context: { isDone: () => boolean; work: () => boolean };
+    }
+
+    const stopTree = (editor: EditorView, stopAt: number) => {
+        const field = editor.state.field(
+            (Language as unknown as { state: StateField<LanguageField> }).state,
+        );
+        const parse = markdownLanguage.parser.startParse(editor.state.doc.toString());
+        parse.stopAt(stopAt);
+        let tree = parse.advance();
+        while (!tree) {
+            tree = parse.advance();
+        }
+        field.tree = tree;
+        field.context.isDone = () => false;
+        field.context.work = () => false;
+    };
+
+    const keepTreeStopped = (editor: EditorView, stopAt: number) => {
+        const dispatch = editor.dispatch.bind(editor) as (...specs: unknown[]) => void;
+        (editor as unknown as { dispatch: (...specs: unknown[]) => void }).dispatch = (
+            ...specs: unknown[]
+        ) => {
+            dispatch(...specs);
+            stopTree(editor, stopAt);
+        };
+        stopTree(editor, stopAt);
+    };
+
+    const filler = "Some filler text here.\n\n";
+    const para = "para text\n\n";
+    const italicLines = Array.from(
+        { length: 400 },
+        (_, index) => "line " + String(index) + " has *an italic\nspan* across lines and",
+    ).join("\n");
+    const italicDocument = filler.repeat(140) + italicLines + "\n\nafter";
+    const hugeBlocks =
+        "# \\)a\\~=`~-\n## éé]def*==\n\n|  | x<!-- c -->\\* | ~ |\n|---|---|---|\n|  |   | - |\n" +
+        "| bc | http://x.y=!~ | . |\n<b>\\*  \n==  \n";
+    const quoteDocument = (tail: string) => para.repeat(400) + "> " + "word ".repeat(1400) + tail;
+
+    type Edit = [at: number, replaced: string, inserted: string];
+    type Range = [number, number];
+
+    const apply = (document: string, [at, replaced, inserted]: Edit) =>
+        document.slice(0, at) + inserted + document.slice(at + replaced.length);
+
+    it.each<
+        [
+            name: string,
+            document: string,
+            range: Range,
+            stopAt: number,
+            movedFrom: number | null,
+            style: string,
+            before: Range | null,
+            result: Edit | null,
+            selection: Range,
+            active: Range | null,
+            again: Edit | null,
+        ]
+    >([
+        [
+            "a blank line under a fence of 2005 lines",
+            "```\n" + "x\n".repeat(2005) + "```\n\n",
+            [4019, 4019],
+            3,
+            null,
+            "**",
+            null,
+            [4019, "", "****"],
+            [4021, 4021],
+            [4019, 4023],
+            null,
+        ],
+        [
+            "a word under an indented code block",
+            filler.repeat(122) + "    let a = 1;\n    let b = 2;\n    *ptr = a;\nwhere ptr* is set",
+            [2974, 2974],
+            2943,
+            null,
+            "*",
+            null,
+            [2972, "where", "*where*"],
+            [2972, 2979],
+            [2972, 2979],
+            null,
+        ],
+        [
+            "bold under an indented fence",
+            filler.repeat(122) + "    ```js\n    let a = 1;\n    ```\n\nText **bold** here\n\nend",
+            [2970, 2970],
+            2938,
+            null,
+            "**",
+            [2967, 2975],
+            [2967, "**bold**", "bold"],
+            [2968, 2968],
+            null,
+            null,
+        ],
+        [
+            "bold in a list item's text indented four spaces",
+            "1.  Step one\n\n" +
+                "    Some explanation text that goes on for a while here.\n".repeat(80) +
+                "\n    Then **bold** word.\n",
+            [4587, 4587],
+            4500,
+            null,
+            "**",
+            [4584, 4592],
+            [4584, "**bold**", "bold"],
+            [4585, 4585],
+            null,
+            null,
+        ],
+        [
+            "bold in a list item's text after a blank line",
+            para.repeat(100000) + "1. a\n2.\n\n   **bold** text",
+            [1100006, 1100006],
+            1099995,
+            null,
+            "**",
+            [1100012, 1100020],
+            [1100012, "**bold**", "bold"],
+            [1100006, 1100006],
+            null,
+            null,
+        ],
+        [
+            "a span going on over lines, after the cursor moved toward the parse's end",
+            italicDocument,
+            [8393, 8393],
+            3000,
+            5375,
+            "*",
+            [8386, 8402],
+            [8386, "*an italic\nspan*", "an italic\nspan"],
+            [8392, 8392],
+            null,
+            [8386, "*an italic\nspan*", "an *italic*\nspan"],
+        ],
+        [
+            "a span going on to the next line after a long line",
+            filler.repeat(140) + "word ".repeat(1400) + " *starting\nends here* more\n\nafter",
+            [10367, 10367],
+            3000,
+            null,
+            "*",
+            [10361, 10381],
+            [10361, "*starting\nends here*", "starting\nends here"],
+            [10366, 10366],
+            null,
+            [10370, "\nends here*", "*\nends here"],
+        ],
+        [
+            "bold across two cells of a long table row",
+            filler.repeat(140) +
+                "| h1 | h2 |\n|---|---|\n| " +
+                "word ".repeat(1400) +
+                " **cell** | **two** |\n\nafter",
+            [10385, 10403],
+            3000,
+            null,
+            "**",
+            [10385, 10393],
+            [10385, "**cell** | **two**", "cell | two"],
+            [10385, 10395],
+            null,
+            null,
+        ],
+        [
+            "bold in a cell after a table row of 300000 characters",
+            filler.repeat(140) +
+                "| h1 | h2 |\n|---|---|\n| " +
+                "word ".repeat(60000).trimEnd() +
+                " **cell** | two |\n\nafter",
+            [303393, 303393],
+            3000,
+            null,
+            "**",
+            [303384, 303392],
+            [303384, "**cell**", "cell"],
+            [303389, 303389],
+            null,
+            null,
+        ],
+        [
+            "a cell and an italic inside a long line of a fenced block",
+            para.repeat(400) +
+                "```\n" +
+                "word ".repeat(1400) +
+                "x **cell** and *it* y\n```\n\nafter *x*",
+            [11409, 11409],
+            4397,
+            null,
+            "**",
+            null,
+            null,
+            [11409, 11409],
+            null,
+            null,
+        ],
+        [
+            "an italic going on to the next line of a quote after a long line",
+            quoteDocument("x *it\n> more* x\n"),
+            [11407, 11407],
+            4397,
+            null,
+            "*",
+            [11404, 11415],
+            [11404, "*it\n> more*", "it\n> more"],
+            [11406, 11406],
+            null,
+            [11407, "\n> more*", "*\n> more"],
+        ],
+        [
+            "bold in a list item's text after a paragraph of 5200 characters",
+            para.repeat(300) + "1.  a\n\n    " + "w ".repeat(2600) + "\n\n    more **x** y\n",
+            [8523, 8523],
+            3297,
+            null,
+            "**",
+            [8522, 8527],
+            [8522, "**x**", "x"],
+            [8522, 8522],
+            null,
+            null,
+        ],
+        [
+            "a table cell under headings and a hard break",
+            para.repeat(100000) + hugeBlocks,
+            [1100073, 1100073],
+            1099995,
+            null,
+            "**",
+            null,
+            [1100072, "|", "**|**"],
+            [1100072, 1100077],
+            [1100072, 1100077],
+            null,
+        ],
+        [
+            "(unchanged) italic after the cursor moved back inside the kept parse",
+            italicDocument,
+            [8000, 8000],
+            3000,
+            8393,
+            "*",
+            null,
+            [7997, "line", "*line*"],
+            [7997, 8003],
+            [7997, 8003],
+            null,
+        ],
+        [
+            "(unchanged) bold in a paragraph right after the parsed text",
+            para.repeat(100000) + "Text **bold** here\n",
+            [1100007, 1100007],
+            1099995,
+            null,
+            "**",
+            [1100005, 1100013],
+            [1100005, "**bold**", "bold"],
+            [1100005, 1100005],
+            null,
+            null,
+        ],
+        [
+            "(unchanged) bold in the line after a long quote line",
+            quoteDocument("x **cell** and *it* y\n> more *x*\n"),
+            [11407, 11407],
+            4397,
+            null,
+            "**",
+            [11404, 11412],
+            [11404, "**cell**", "cell"],
+            [11405, 11405],
+            null,
+            null,
+        ],
+        [
+            "(unchanged) bold in a paragraph after a long line",
+            para.repeat(100000) + "word ".repeat(1400) + "x **cell** y\n",
+            [1107005, 1107005],
+            1099995,
+            null,
+            "**",
+            [1107002, 1107010],
+            [1107002, "**cell**", "cell"],
+            [1107003, 1107003],
+            null,
+            null,
+        ],
+    ])(
+        "must read %s as the complete tree does",
+        (
+            _name,
+            document,
+            range,
+            stopAt,
+            movedFrom,
+            style,
+            before,
+            result,
+            selection,
+            active,
+            again,
+        ) => {
+            expect.assertions(7);
+
+            const editor = getEditor(
+                document,
+                movedFrom === null ? { anchor: range[0], head: range[1] } : { anchor: movedFrom },
+            );
+            keepTreeStopped(editor, stopAt);
+            if (movedFrom !== null) {
+                checkBlock(editor, style);
+                editor.dispatch({ selection: { anchor: range[0], head: range[1] } });
+            }
+            const reach = editor.state.doc.lineAt(range[1]).to;
+            expect(syntaxTree(editor.state).length).toBeLessThan(reach);
+
+            const found = checkBlock(editor, style);
+            expect(found === null ? null : [found.from, found.to]).toEqual(before);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(
+                result === null ? document : apply(document, result),
+            );
+            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
+                selection,
+            ]);
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(active);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(
+                again === null ? document : apply(document, again),
+            );
+            expect(editor.state.selection.ranges.length).toBe(1);
+        },
+    );
+
+    it("must toggle two cursors 3 MB apart without one parse over the text between them", () => {
+        expect.assertions(4);
+
+        const document = "some text **bold** more text\n\n".repeat(100000) + "end word";
+        let best = Infinity;
+        let result = "";
+        let ranges: number[][] = [];
+        for (let run = 0; run < 3; run++) {
+            const editor = getMultiEditor(document, [
+                [2, 2],
+                [3000006, 3000006],
+            ]);
+            keepTreeStopped(editor, 1000);
+            const start = performance.now();
+            toggleBlock(editor, "**");
+            best = Math.min(best, performance.now() - start);
+            result = editor.state.doc.toString();
+            ranges = editor.state.selection.ranges.map((r) => [r.anchor, r.head]);
+        }
+
+        expect(best).toBeLessThan(100);
+        expect(result.slice(0, 8)).toBe("**some**");
+        expect(result.slice(3000008)).toBe("**word**");
+        expect(ranges).toEqual([
+            [0, 8],
+            [3000008, 3000016],
+        ]);
     });
 });

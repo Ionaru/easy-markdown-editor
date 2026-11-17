@@ -1,6 +1,5 @@
 import { isolateHistory } from "@codemirror/commands";
 import { markdownLanguage } from "@codemirror/lang-markdown";
-import { ensureSyntaxTree, syntaxTree, syntaxTreeAvailable } from "@codemirror/language";
 import {
     type ChangeSet,
     type ChangeSpec,
@@ -104,8 +103,7 @@ export const checkBlock = (editor: EditorView, characters: string): BlockMatch |
 export const toggleBlock = (editor: EditorView, characters: string) => {
     const { state } = editor;
     const { ranges } = state.selection;
-    const span = { from: ranges[0]?.from ?? 0, to: ranges.at(-1)?.to ?? 0 };
-    const tree = treeFor(state, span, 20);
+    const tree = treeFor(state, ranges, 20);
     const reads = ranges.map((range) => readParts(state, tree, range, characters, true));
     const solo = soloWraps(state, tree, characters);
     // Pairs whose removal breaks a new pair stay, with their ranges' groups (R3m); each round
@@ -873,16 +871,6 @@ const outsideMarker = (
 };
 
 /**
- * Whether `tree` is the parser's own tree and reaches `to`: the syntax tree, or the newer one a
- * toggle got by waiting for the parser (the state keeps the older one until the next update). A
- * region parse's tree is neither.
- */
-const parserTreeReaches = (state: EditorState, tree: Tree, to: number): boolean =>
-    tree.length >= to &&
-    (tree === syntaxTree(state) ||
-        (syntaxTreeAvailable(state, to) && tree === ensureSyntaxTree(state, to, 0)));
-
-/**
  * Whether the toolbar's empty pair at a point outside any block's content reads there once it is
  * in place. The line may join a paragraph next to it (R2c: a blank line, or a blank quote line
  * under a list item, takes text as a lazy continuation), where the pair could land in a code span
@@ -899,17 +887,12 @@ const readsOutside = (
     edits: Edit[] = [],
 ): boolean => {
     const line = state.doc.lineAt(at);
-    // From where the syntax tree shows a parse reads the line as the document does (the block
-    // above it, or past a fence that starts further back, R7a), else from `PARTNER_REACH` above
-    // it, down to the next blank line: the lines below may all join the paragraph (empty list
-    // items under it are lazy text). Past the syntax tree (a region parse's tree), from the
-    // top-level block above, within that reach.
+    // From where the tree shows a parse reads the line as the document does (the block above it,
+    // or past a fence that starts further back, R7a), else from `PARTNER_REACH` above it, down to
+    // the next blank line: the lines below may all join the paragraph (empty list items under it
+    // are lazy text).
     const reach = Math.max(0, line.from - PARTNER_REACH);
-    const above = line.from > 0 ? tree.topNode.childBefore(line.from) : null;
-    const top = Math.max(reach, Math.min(line.from, above?.from ?? line.from));
-    const begin = parserTreeReaches(state, tree, line.to)
-        ? parseStart(state, tree, line.from, reach)
-        : { from: state.doc.lineAt(top).from, carried: [] };
+    const begin = parseStart(state, tree, line.from, reach);
     const from = begin?.from ?? state.doc.lineAt(reach).from;
     // A list item's marker carried into the parse's first line, then the other ranges' changes.
     const changes = [...(begin?.carried ?? []), ...edits];
