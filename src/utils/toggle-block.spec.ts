@@ -7784,3 +7784,147 @@ describe("merged groups that can't read", () => {
         },
     );
 });
+
+describe("selections over an empty pair and a backslash", () => {
+    it.each<
+        [
+            string,
+            string,
+            number,
+            number,
+            string,
+            [number, number] | null,
+            string,
+            [number, number],
+            [number, number] | null,
+        ]
+    >([
+        [
+            "Italic on a selection from a backslash line across a blank line",
+            "x \\\n\na",
+            2,
+            6,
+            "_",
+            null,
+            "x __\\\n\n_a_",
+            [3, 10],
+            [2, 4],
+        ],
+        [
+            "Bold on a selection from a backslash line across a blank line",
+            "x \\\n\na",
+            2,
+            6,
+            "**",
+            null,
+            "x ****\\\n\n**a**",
+            [4, 14],
+            [2, 6],
+        ],
+        [
+            "Code on a selection from a backslash line across a blank line",
+            "x \\\n\na",
+            2,
+            6,
+            "`",
+            null,
+            "x ``\\\n\n`a`",
+            [3, 10],
+            [2, 4],
+        ],
+        [
+            "Italic on a cursor before a lone backslash",
+            "x \\",
+            2,
+            2,
+            "_",
+            null,
+            "x __\\",
+            [3, 3],
+            [2, 4],
+        ],
+        [
+            "Bold on a selection over a word with a backslash inside",
+            "a\\b",
+            0,
+            3,
+            "**",
+            null,
+            "**a\\b**",
+            [0, 7],
+            [0, 7],
+        ],
+    ])(
+        "must read the result of %s",
+        (
+            _name,
+            document,
+            anchor,
+            head,
+            style,
+            activeBefore,
+            expectedDocument,
+            expectedRange,
+            activeAfter,
+        ) => {
+            expect.assertions(6);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(activeBefore);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            const range = editor.state.selection.main;
+            expect([range.anchor, range.head]).toEqual(expectedRange);
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+            expect(activeBefore).toBeNull();
+        },
+    );
+
+    it.each<[string, string, number, number, string, [number, number], string, [number, number]]>([
+        [
+            "Italic on a cursor in an empty pair before a lone backslash",
+            "x __\\",
+            3,
+            3,
+            "_",
+            [2, 4],
+            "x \\",
+            [2, 2],
+        ],
+        [
+            "Italic on a selection over an empty pair, a backslash and a blank line",
+            "x __\\\n\n_a_",
+            3,
+            10,
+            "_",
+            [2, 4],
+            "x \\\n\na",
+            [2, 6],
+        ],
+    ])(
+        "must remove the pair for %s",
+        (_name, document, anchor, head, style, activeBefore, expectedDocument, expectedRange) => {
+            expect.assertions(6);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(activeBefore);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            const range = editor.state.selection.main;
+            expect([range.anchor, range.head]).toEqual(expectedRange);
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+            expect(before).not.toBeNull();
+        },
+    );
+});

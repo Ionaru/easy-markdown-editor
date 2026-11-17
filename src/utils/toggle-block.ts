@@ -1423,8 +1423,16 @@ const stepResult = (step: Step, map: PositionMap): Span => {
 };
 
 const findPair = (state: EditorState, tree: Tree, part: Part, characters: string): Pair | null => {
-    const empty = part.from === part.to ? findEmptyPair(state, tree, part.from, characters) : null;
-    if (empty) return empty;
+    // A lone backslash takes the toolbar's empty pair before it (R2l, R4f), and a selection that
+    // goes on from the pair's middle over its closer and the backslash (as a toggle across blocks
+    // leaves it) reads that pair, as its cursor does.
+    const short = part.to - part.from <= 16 && charBefore(state, part.to) === "\\";
+    const empty =
+        part.from === part.to || short ? findEmptyPair(state, tree, part.from, characters) : null;
+    if (empty && part.from === part.to) return empty;
+    if (empty?.open.to === part.from && /^\\+$/.test(state.sliceDoc(empty.close.to, part.to))) {
+        return empty;
+    }
     if (isMarkdownMarker(characters)) return findSyntaxPair(state, tree, part, characters);
     const text = findTextPair(state, tree, part, characters);
     // Strikethrough configured as `~` also reads `~~` spans (R4g); the innermost pair wins.
