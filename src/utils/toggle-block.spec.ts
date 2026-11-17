@@ -6599,3 +6599,122 @@ describe("blocks around the cursor before the parse", () => {
         ]);
     });
 });
+
+describe("region parses with Lezer's parser", () => {
+    // A tree "stopped at k": the parser's partial tree with the wait for the parser made to
+    // fail, applied again after every dispatch, as a large document looks while the background
+    // parse hasn't reached the cursor.
+    interface LanguageField {
+        tree: ReturnType<typeof syntaxTree>;
+        context: { isDone: () => boolean; work: () => boolean };
+    }
+
+    const stopTree = (editor: EditorView, stopAt: number) => {
+        const field = editor.state.field(
+            (Language as unknown as { state: StateField<LanguageField> }).state,
+        );
+        const parse = markdownLanguage.parser.startParse(editor.state.doc.toString());
+        parse.stopAt(stopAt);
+        let tree = parse.advance();
+        while (!tree) {
+            tree = parse.advance();
+        }
+        field.tree = tree;
+        field.context.isDone = () => false;
+        field.context.work = () => false;
+    };
+
+    const keepTreeStopped = (editor: EditorView, stopAt: number) => {
+        const dispatch = editor.dispatch.bind(editor) as (...specs: unknown[]) => void;
+        (editor as unknown as { dispatch: (...specs: unknown[]) => void }).dispatch = (
+            ...specs: unknown[]
+        ) => {
+            dispatch(...specs);
+            stopTree(editor, stopAt);
+        };
+        stopTree(editor, stopAt);
+    };
+
+    const para = "para text\n\n";
+    const tagLines = "<b>x</b> <i>y</i> *z*\n";
+    const tagDocument = para.repeat(100000) + tagLines.repeat(2000);
+    const divDocument = para.repeat(100000) + "<div>\n*a*\n</div>\n\nText *b*\n";
+
+    type Edit = [at: number, replaced: string, inserted: string];
+    type Range = [number, number];
+
+    const apply = (document: string, [at, replaced, inserted]: Edit) =>
+        document.slice(0, at) + inserted + document.slice(at + replaced.length);
+
+    it.each<
+        [
+            name: string,
+            document: string,
+            cursor: number,
+            stopAt: number,
+            style: string,
+            result: Edit | null,
+            selection: Range,
+            active: Range | null,
+        ]
+    >([
+        [
+            "a tag pair on a tag-dense line, single style",
+            tagDocument,
+            1122005,
+            1099995,
+            "*",
+            [1122000, "<b>x</b>", "*<b>x</b>*"],
+            [1122000, 1122010],
+            [1122000, 1122010],
+        ],
+        [
+            "a tag pair on a tag-dense line, doubled style",
+            tagDocument,
+            1122005,
+            1099995,
+            "**",
+            [1122000, "<b>x</b>", "**<b>x</b>**"],
+            [1122000, 1122012],
+            [1122000, 1122012],
+        ],
+        [
+            "a line inside an HTML block",
+            divDocument,
+            1100008,
+            1099995,
+            "*",
+            null,
+            [1100008, 1100008],
+            null,
+        ],
+    ])(
+        "must toggle %s as before with the tree stopped",
+        (_name, document, cursor, stopAt, style, result, selection, active) => {
+            expect.assertions(7);
+
+            const editor = getEditor(document, { anchor: cursor });
+            keepTreeStopped(editor, stopAt);
+            expect(syntaxTree(editor.state).length).toBeLessThan(
+                editor.state.doc.lineAt(cursor).to,
+            );
+
+            const found = checkBlock(editor, style);
+            expect(found).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(
+                result === null ? document : apply(document, result),
+            );
+            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
+                selection,
+            ]);
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(active);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+            expect(editor.state.selection.ranges.length).toBe(1);
+        },
+    );
+});

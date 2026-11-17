@@ -734,9 +734,9 @@ const covers = (old: Region, region: Region): boolean =>
 const parseRegion = (state: EditorState, parsed: Parsed[], region: Region): Parsed => {
     const edits = [...region.carried, ...region.leads];
     const texts = region.ranges.map((range) => editedSlice(state, range, edits));
-    // The editor language's parser. Skipped text is left out of the parse, its nodes keep their
-    // positions.
-    const parser = state.facet(language)?.parser ?? markdownLanguage.parser;
+    // Lezer's own parser, without the editor language's nested parses of HTML tags (R7b), as the
+    // parse checks use. Skipped text is left out of the parse, its nodes keep their positions.
+    const parser = markdownLanguage.parser;
     const tree =
         region.ranges.length === 1
             ? parser.parse(texts[0] ?? "")
