@@ -103,32 +103,139 @@ export const checkBlock = (editor: EditorView, characters: string): BlockMatch |
  * ranges that land on the same pair or text change it once.
  */
 export const toggleBlock = (editor: EditorView, characters: string) => {
-    const { state } = editor;
+    const { changes, selection } = planToggle(editor.state, characters, true);
+    // Its own undo step, never joined with typing or another command just before it (R4b).
+    editor.dispatch({ changes, selection, annotations: isolateHistory.of("full") });
+    editor.focus();
+};
+
+/** A toggle's changes, the selection after them, and the markers of pairs its new pairs merge. */
+interface Toggle {
+    changes: ChangeSet;
+    selection: EditorSelection;
+    merged: Span[];
+}
+
+/**
+ * Plans a toggle of the state's selection. With `whole`, a group of ranges whose results merge
+ * into one selection range, where a range gets no pair (R4f) and another a new one, inserts
+ * nothing unless toggling the group's ranges alone gives a result that reads at every range and
+ * a second toggle restores (R7d: the merged range reads by the group). The pairs of a range in it
+ * whose parts all sit in pairs still come off, unless another range's new pair needs them (R3m).
+ */
+const planToggle = (state: EditorState, characters: string, whole: boolean): Toggle => {
     const { ranges } = state.selection;
     const tree = treeFor(state, ranges, 20);
     const reads = ranges.map((range) => readParts(state, tree, range, characters, true));
     const solo = soloWraps(state, tree, characters);
-    // Pairs whose removal breaks a new pair stay, with their ranges' groups (R3m); each round
-    // keeps more pairs, so the rounds end.
-    const kept = new Set<string>();
-    let plans: Step[][];
-    let planned: Planned;
-    for (;;) {
-        plans = planRanges(state, tree, reads, kept, solo, characters);
-        planned = planChanges(state, tree, plans.flat(), characters, solo);
-        const more = planned.breaking.filter((key) => !kept.has(key));
-        if (!more.length) break;
-        for (const key of more) kept.add(key);
+    const plan = (dropped: Set<number>) => {
+        // Pairs whose removal breaks a new pair stay, with their ranges' groups (R3m); each round
+        // keeps more pairs, so the rounds end.
+        const kept = new Set<string>();
+        for (;;) {
+            const plans = planRanges(state, tree, reads, kept, solo, characters, dropped);
+            const steps = plans.flatMap((range, index) =>
+                dropped.has(index) ? range.filter((step) => step.remove || step.keep) : range,
+            );
+            const planned = planChanges(state, tree, steps, characters, solo);
+            const more = planned.breaking.filter((key) => !kept.has(key));
+            if (!more.length) {
+                const changes = state.changes(planned.specs);
+                const map = positionMap(changes);
+                const results = ranges.map((range, index) =>
+                    plannedRange(range, plans[index] ?? [], map),
+                );
+                const merged = steps.flatMap((step) =>
+                    (step.add?.merged ?? []).flatMap(({ open, close }) => [open, close]),
+                );
+                return { plans, changes, results, merged };
+            }
+            for (const key of more) kept.add(key);
+        }
+    };
+    let planned = plan(new Set());
+    if (whole && ranges.length > 1) {
+        const dropped = new Set<number>();
+        for (const group of mergedGroups(planned.results)) {
+            const bare = group.some((index) =>
+                planned.plans[index]?.some((step) => !step.remove && !step.keep && !step.add),
+            );
+            const adds = group.some((index) => planned.plans[index]?.some((step) => step.add));
+            if (!bare || !adds) continue;
+            const alone = state.update({
+                selection: EditorSelection.create(
+                    group.map((index) => ranges[index] as SelectionRange),
+                ),
+            }).state;
+            if (groupRoundTrips(alone, characters)) continue;
+            // A range whose parts all sit in pairs adds nothing; its pairs come off as alone.
+            for (const index of group) {
+                if (!reads[index]?.every((read) => read.pair)) dropped.add(index);
+            }
+        }
+        if (dropped.size) planned = plan(dropped);
     }
-    const changes = state.changes(planned.specs);
-    const map = positionMap(changes);
-    const selection = EditorSelection.create(
-        ranges.map((range, index) => plannedRange(range, plans[index] ?? [], map)),
-        state.selection.mainIndex,
-    );
-    // Its own undo step, never joined with typing or another command just before it (R4b).
-    editor.dispatch({ changes, selection, annotations: isolateHistory.of("full") });
-    editor.focus();
+    return {
+        changes: planned.changes,
+        selection: EditorSelection.create(planned.results, state.selection.mainIndex),
+        merged: planned.merged,
+    };
+};
+
+/**
+ * The indexes of the ranges whose results a selection merges into one range (as
+ * `EditorSelection.normalized` does: overlapping, or a cursor at the end of a range), for each
+ * merged range of two or more.
+ */
+const mergedGroups = (results: readonly SelectionRange[]): number[][] => {
+    const order = results.map((_, index) => index);
+    order.sort((a, b) => (results[a]?.from ?? 0) - (results[b]?.from ?? 0));
+    const groups: number[][] = [];
+    let group: number[] = [];
+    let end = -1;
+    for (const index of order) {
+        const range = results[index];
+        if (!range) continue;
+        const merges = group.length > 0 && (range.empty ? range.from <= end : range.from < end);
+        if (!merges) {
+            if (group.length > 1) groups.push(group);
+            group = [];
+        }
+        group.push(index);
+        end = merges ? Math.max(end, range.to) : range.to;
+    }
+    if (group.length > 1) groups.push(group);
+    return groups;
+};
+
+/**
+ * Whether toggling a state's selection gives a result that reads at every range, and toggling
+ * that again gives the document back, but for escapes and merged pairs (R7d).
+ */
+const groupRoundTrips = (state: EditorState, characters: string): boolean => {
+    const first = planToggle(state, characters, false);
+    const toggled = state.update({ changes: first.changes, selection: first.selection }).state;
+    const reads = toggled.selection.ranges.every((range) => {
+        const tree = readingTreeFor(toggled, range);
+        if (!tree) return false;
+        const read = readParts(toggled, tree, range, characters, false);
+        return read.length > 0 && read.every((part) => part.pair);
+    });
+    if (!reads) return false;
+    // Back to the document, but for the backslashes the new pairs left (R3f, R7c) and the
+    // markers of the pairs they merged (R3d).
+    const second = planToggle(toggled, characters, false);
+    const merged = (from: number, to: number) => {
+        for (let at = from; at < to; at++) {
+            if (!first.merged.some((mark) => mark.from <= at && at < mark.to)) return false;
+        }
+        return true;
+    };
+    let restores = true;
+    first.changes.compose(second.changes).iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+        restores &&= merged(fromA, toA) && /^\\*$/.test(inserted.toString());
+    });
+    return restores;
 };
 
 /** At most this many new pairs in one block are each checked on their own; more share a parse. */
@@ -198,7 +305,7 @@ const wrapSpan = (wrap: Wrap): Span => ({
  * without one get a new pair and the others stay. A group holding a pair in `kept` (one whose
  * removal would break another range's new pair) keeps its pairs too. Code blocks give no parts,
  * so such a range is left alone. With many new pairs in a block, their targets stand in for the
- * pairs.
+ * pairs. A range in `dropped` gets no new pair (R7d), so it doesn't keep its group's pairs.
  */
 const planRanges = (
     state: EditorState,
@@ -207,6 +314,7 @@ const planRanges = (
     kept: Set<string>,
     solo: SoloWraps,
     characters: string,
+    dropped: Set<number>,
 ): Step[][] => {
     const plans = reads.map((read) =>
         read.map(({ part, pair }) => ({
@@ -275,7 +383,9 @@ const planRanges = (
     // (R3m), keeps its pairs.
     const off = new Set(
         plans.flatMap((steps, index) =>
-            steps.some((step) => !step.remove || kept.has(pairKey(step.remove)))
+            steps.some((step) =>
+                step.remove ? kept.has(pairKey(step.remove)) : !dropped.has(index),
+            )
                 ? [root(index)]
                 : [],
         ),

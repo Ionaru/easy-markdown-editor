@@ -61,6 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar Bold and Italic buttons turning a line into a horizontal rule: after `** ` or `__ `, the empty pair made `** **`, which renders a rule that a second click couldn't remove. Nothing is inserted there now.
 - Toolbar Bold button reading a run of stars as its own empty pair when the stars belong to a bold span with text: in `(****( x(*=****=`, a cursor in the first run removed two stars instead of the bold. The bold now reads and comes off.
 - Toolbar style buttons leaving escapes that change the text after the style is removed: Code on `` `a `` in `` `a``b `escaped the stray backticks, and the second click left` `a\`\`b ``, where they formed new code. Escapes are now used only where the text renders the same without the pair; Code takes the stray backticks into the span instead.
+- Toolbar style buttons with several cursors adding a pair that a second click couldn't remove, when a cursor that gets no pair and one that does merged into one selection after the toggle. Such cursors now get no pair unless the merged result reads and restores.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

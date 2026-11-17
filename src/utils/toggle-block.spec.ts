@@ -7630,3 +7630,157 @@ describe("escapes that round-trip", () => {
         },
     );
 });
+
+describe("merged groups that can't read", () => {
+    type Span = [number, number] | null;
+
+    it.each<[string, string, [number, number][], string, string, [number, number][], Span]>([
+        [
+            "Bold on a cursor, a selection and a cursor where the result would not read",
+            "g)_`f) ***)*((f*",
+            [
+                [0, 0],
+                [0, 11],
+                [16, 16],
+            ],
+            "**",
+            "g)_`f) ***)*((f*",
+            [
+                [0, 0],
+                [0, 11],
+                [16, 16],
+            ],
+            null,
+        ],
+        [
+            "Bold on a backwards selection and a selection that merge into a result that would not read",
+            ")***g==cdf_cd*x*\\\\",
+            [
+                [6, 4],
+                [6, 14],
+            ],
+            "**",
+            ")***g==cdf_cd*x*\\\\",
+            [
+                [6, 4],
+                [6, 14],
+            ],
+            null,
+        ],
+        [
+            "a configured ~ on two backwards-reaching ranges where the result would not read",
+            "\\1a`2\\b~ba (>`_",
+            [
+                [3, 3],
+                [14, 3],
+            ],
+            "~",
+            "\\1a`2\\b~ba (>`_",
+            [
+                [3, 3],
+                [14, 3],
+            ],
+            null,
+        ],
+        [
+            "a configured ~ on two touching ranges where the result would not read",
+            "=`->2~`(())` )",
+            [
+                [0, 1],
+                [1, 14],
+            ],
+            "~",
+            "=`->2~`(())` )",
+            [
+                [0, 1],
+                [1, 14],
+            ],
+            null,
+        ],
+    ])(
+        "must insert nothing for %s",
+        (_name, document, ranges, style, expectedDocument, expectedRanges, activeAfter) => {
+            expect.assertions(5);
+
+            const editor = getMultiEditor(document, ranges);
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual(
+                expectedRanges,
+            );
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+        },
+    );
+
+    it.each<[string, string, [number, number][], string, string, [number, number][], Span]>([
+        [
+            "Bold on four ranges whose merged group reads and restores",
+            "*`2-*-2*a\\(*",
+            [
+                [2, 2],
+                [3, 4],
+                [11, 6],
+                [12, 12],
+            ],
+            "**",
+            "*`**2-***-**2*a\\(***",
+            [
+                [2, 8],
+                [10, 20],
+            ],
+            [2, 8],
+        ],
+        [
+            "Bold on a cursor and a selection that merge",
+            "x ab cd",
+            [
+                [2, 2],
+                [2, 4],
+            ],
+            "**",
+            "x **ab** cd",
+            [[2, 8]],
+            [2, 8],
+        ],
+        [
+            "Bold on two cursors in separate words",
+            "one two three",
+            [
+                [1, 1],
+                [9, 9],
+            ],
+            "**",
+            "**one** two **three**",
+            [
+                [0, 7],
+                [12, 21],
+            ],
+            [0, 7],
+        ],
+    ])(
+        "must keep the new pairs for %s",
+        (_name, document, ranges, style, expectedDocument, expectedRanges, activeAfter) => {
+            expect.assertions(5);
+
+            const editor = getMultiEditor(document, ranges);
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual(
+                expectedRanges,
+            );
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+        },
+    );
+});
