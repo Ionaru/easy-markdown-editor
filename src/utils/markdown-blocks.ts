@@ -433,17 +433,21 @@ const cellPart = (state: EditorState, row: SyntaxNode, position: number): Part =
     for (const pipe of pipes) edges.push(pipe.from, pipe.to);
     edges.push(line.to);
     // The text before the first pipe is a cell unless the row starts with a pipe; the text after
-    // the last one unless the row starts with a pipe and that text is blank (spaces and tabs: a
-    // no-break space is a cell's text), and another pipe comes before it (`|   ` is one empty
-    // cell).
+    // the last one unless that text is blank (spaces and tabs: a no-break space is a cell's text)
+    // and, in a row that starts with a pipe, another pipe comes before it (`|   ` is one empty
+    // cell), or, in one that doesn't, the cells before it fill the header's columns (`a | b |`
+    // has two, as Lezer counts; ` x | ` under a header of two has an empty second one).
     const leading = pipes[0]?.from === edges[0];
+    const header = row.parent?.getChild("TableHeader");
+    const columns = header ? rowCells(state.sliceDoc(header.from, header.to)) : 0;
     const spans: Span[] = [];
     for (let index = 0; index + 1 < edges.length; index += 2) {
         const from = edges[index] ?? line.from;
         const to = edges[index + 1] ?? line.to;
         if (index === 0 && leading) continue;
         const blank = /^[ \t]*$/.test(state.sliceDoc(from, to));
-        if (index === edges.length - 2 && leading && blank && pipes.length > 1) continue;
+        const last = index === edges.length - 2;
+        if (last && blank && (leading ? pipes.length > 1 : spans.length >= columns)) continue;
         spans.push({ from, to });
     }
     const cellOf = (span: Span) =>
@@ -1395,7 +1399,7 @@ const DELIMITER_ROW = /^[>\s]*\|?(\s*:?-+:?\s*\|)+(\s*:?-+:?\s*)?$/;
 const PIPE = /(?:^|[^\\])(?:\\\\)*\|/;
 
 /** The cells of a line read as a table row, as Lezer counts them (pipes a backslash escapes are text). */
-const rowCells = (text: string): number => {
+export const rowCells = (text: string): number => {
     let count = 0;
     let first = true;
     let cell = false;

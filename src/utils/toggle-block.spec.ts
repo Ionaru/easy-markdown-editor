@@ -7022,3 +7022,130 @@ describe("bold opening a later line", () => {
         },
     );
 });
+
+describe("table rows without a leading pipe", () => {
+    it.each<
+        [string, string, number, number, string, string, [number, number], [number, number] | null]
+    >([
+        [
+            "the end of a body row with a trailing pipe",
+            "Fruit | Count |\n------|-------|\nApple | 3 |",
+            43,
+            43,
+            "**",
+            "Fruit | Count |\n------|-------|\nApple | **3** |",
+            [40, 45],
+            [40, 45],
+        ],
+        [
+            "the end of a header row with a trailing pipe",
+            "Fruit | Count |\n------|-------|\nApple | 3 |",
+            15,
+            15,
+            "**",
+            "Fruit | **Count** |\n------|-------|\nApple | 3 |",
+            [8, 17],
+            [8, 17],
+        ],
+        [
+            "the end of a body row with a trailing pipe in a quote",
+            "> Fruit | Count |\n> ------|-------|\n> Apple | 3 |",
+            49,
+            49,
+            "*",
+            "> Fruit | Count |\n> ------|-------|\n> Apple | *3* |",
+            [46, 49],
+            [46, 49],
+        ],
+        [
+            "the end of a body row with trailing spaces after the pipe",
+            "a | b |\n--|--|\nc | d |  ",
+            24,
+            24,
+            "`",
+            "a | b |\n--|--|\nc | `d` |  ",
+            [19, 22],
+            [19, 22],
+        ],
+        [
+            "a selection on a delimiter row under a header with an escaped backslash before a pipe",
+            "| a \\\\| b |\n|---|---|\n| 1 | 2 |\n===",
+            12,
+            21,
+            "~~",
+            "| a \\\\| b |\n|---|---|\n| 1 | 2 |\n===",
+            [12, 21],
+            null,
+        ],
+        [
+            "a cursor in the first cell of a header with an escaped backslash before a pipe",
+            "| a \\\\| b |\n|---|---|\n| 1 | 2 |\n===",
+            2,
+            3,
+            "*",
+            "| a \\\\| b |\n|---|---|\n| 1 | 2 |\n===",
+            [2, 3],
+            null,
+        ],
+        [
+            "the last cell of a row with a leading pipe",
+            "| Fruit | Count |\n|---|---|\n| Apple | 3 |",
+            17,
+            17,
+            "**",
+            "| Fruit | **Count** |\n|---|---|\n| Apple | 3 |",
+            [10, 19],
+            [10, 19],
+        ],
+        [
+            "the end of a row without pipes at its edges and a missing cell",
+            "a | b\n--- | ---\n x | ",
+            20,
+            20,
+            "**",
+            "a | b\n--- | ---\n x |**** ",
+            [22, 22],
+            [20, 24],
+        ],
+        [
+            "the end of a row with fewer cells than the header",
+            "a | b |\n--|--|\nc |",
+            18,
+            18,
+            "**",
+            "a | b |\n--|--|\nc |****",
+            [20, 20],
+            [18, 22],
+        ],
+        [
+            "a cell after an escaped pipe in a row with a leading pipe",
+            "| a \\| b |\n|---|\n| 1 |\n===",
+            19,
+            20,
+            "*",
+            "| a \\| b |\n|---|\n| *1* |\n===",
+            [19, 22],
+            [19, 22],
+        ],
+    ])(
+        "must toggle %s",
+        (_name, document, anchor, head, style, expectedDoc, expectedSelection, activeAfter) => {
+            expect.assertions(6);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
+                expectedSelection,
+            ]);
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+            expect(checkBlock(editor, style)).toBeNull();
+        },
+    );
+});

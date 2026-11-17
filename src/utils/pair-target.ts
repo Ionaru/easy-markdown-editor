@@ -15,6 +15,7 @@ import {
     isWindowStart,
     lineContentStart,
     type Part,
+    rowCells,
     trimPart,
     underlineAfter,
 } from "./markdown-blocks.js";
@@ -943,22 +944,15 @@ const DELIMITER_ROW = /^(?=[^|]*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)
 /** A line's text without its quote markers and indentation. */
 const lineText = (line: Line): string => line.text.replace(/^(?:[ \t]*>)*[ \t]*/, "");
 
-/** The cells of a table row: its text between unescaped pipes, without an outer pipe at each end. */
-const cellCount = (text: string): number => {
-    let row = text.trim();
-    if (row.startsWith("|")) row = row.slice(1);
-    if (row.endsWith("|") && !/(^|[^\\])(\\\\)*\\\|$/.test(row)) row = row.slice(0, -1);
-    return row.split(/(?<!\\)\|/).length;
-};
-
 /**
  * A line GFM reads as a table's delimiter row: dashes between pipes, under a line with as many
- * cells (the header row).
+ * cells (the header row), counted as Lezer counts them (a pipe after an even run of backslashes
+ * splits cells: `a \\| b` has two).
  */
 const isDelimiterRow = (state: EditorState, line: Line): boolean => {
     const text = lineText(line);
     if (!DELIMITER_ROW.test(text) || line.number === 1) return false;
-    return cellCount(lineText(state.doc.line(line.number - 1))) === cellCount(text);
+    return rowCells(lineText(state.doc.line(line.number - 1))) === rowCells(text);
 };
 
 /** A block's content as `wrapsRender` parses it, without new pairs. */

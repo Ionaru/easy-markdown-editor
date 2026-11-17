@@ -56,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons slowing down typing on tag-dense text in large documents: before the background parse reached the cursor, lines full of HTML tags cost 10 to 50 ms per keystroke. The parse around the cursor no longer parses each tag again as HTML.
 - Toolbar buttons for custom markers such as `==` slowing down typing in long paragraphs: each keystroke scanned the whole paragraph for marker pairs, 30 to 60 ms in a 1 MB paragraph. The scan now covers the text near the cursor.
 - Toolbar Italic button doing nothing between brackets inside a bold span that opens a paragraph's second or later line: with the cursor in `()` of `Intro line` followed by `**Read the docs () first**`, Italic left the text unchanged, and on the empty pair it wrapped the bold instead of removing the pair. The empty italic pair now goes in and comes off as on a first line.
+- Toolbar style buttons adding a cell at the end of a table row written without a leading pipe: at the end of `Apple | 3 |`, Bold gave `Apple | 3 |****`, and at the end of the header row the new cell turned the table into a paragraph. The cursor there now acts in the row's last cell, `Apple | **3** |`.
 
 ## [3.0.0-beta.1] - 2026-08-09
 
