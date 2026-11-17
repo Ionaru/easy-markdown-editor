@@ -1524,7 +1524,9 @@ const markerAround = (state: EditorState, tree: Tree, position: number): boolean
 const PARTNER_REACH = 4000;
 
 /**
- * The span's other marker still opens or closes a span once this marker is gone. The parse covers
+ * The span's other marker, whole, still opens or closes a span once this marker is gone (R7e: a
+ * marker that keeps only a part, `(*|*(` + `x(*=**` where the closer's star goes to an italic,
+ * took no partner, and its span reads). The parse covers
  * the block within `PARTNER_REACH` of the other marker, so a long paragraph costs no more than a
  * short one; a partner further away than that doesn't count.
  */
@@ -1545,6 +1547,7 @@ const takesPartner = (state: EditorState, span: SyntaxNode, mark: SyntaxNode): b
     const parent = found.parent;
     return (
         found.from === offset &&
+        found.to - found.from === other.to - other.from &&
         parent !== null &&
         STYLE_NODES.has(parent.name) &&
         (parent.firstChild?.from === offset || parent.lastChild?.from === offset) &&

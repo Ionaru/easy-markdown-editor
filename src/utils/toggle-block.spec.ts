@@ -7360,3 +7360,107 @@ describe("empty pairs that would make a thematic break", () => {
         },
     );
 });
+
+describe("star runs split between marks", () => {
+    type Span = [number, number] | null;
+
+    it.each<[string, string, number, string, Span, string, number, Span, string]>([
+        [
+            "Bold with the cursor in a run whose other run splits to an italic",
+            "(****( x(*=****=",
+            3,
+            "**",
+            [2, 13],
+            "(*( x(=**=",
+            2,
+            null,
+            "**(*(** x(=**=",
+        ],
+        [
+            "Italic with the cursor in the same run",
+            "(****( x(*=****=",
+            3,
+            "*",
+            [1, 14],
+            "(***( x(*=***=",
+            2,
+            [3, 9],
+            "(**( x(=***=",
+        ],
+        [
+            "Italic inside the empty pair of a bold",
+            "**a (**) b**",
+            6,
+            "*",
+            [5, 7],
+            "**a () b**",
+            5,
+            null,
+            "**a (**) b**",
+        ],
+        [
+            "Italic at an empty spot inside a bold",
+            "**a () b**",
+            5,
+            "*",
+            null,
+            "**a (**) b**",
+            6,
+            [5, 7],
+            "**a () b**",
+        ],
+        [
+            "Bold around a nested bold in brackets",
+            "(**(a)**)",
+            3,
+            "**",
+            [1, 8],
+            "((a))",
+            1,
+            null,
+            "**((a))**",
+        ],
+        [
+            "Italic in the empty pair inside a bold italic",
+            "***a (**) b***",
+            7,
+            "*",
+            [6, 8],
+            "***a () b***",
+            6,
+            [0, 12],
+            "**a () b**",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            cursor,
+            style,
+            checkedBefore,
+            expectedDoc,
+            expectedCursor,
+            activeAfter,
+            expectedSecond,
+        ) => {
+            expect.assertions(6);
+
+            const editor = getEditor(document, { anchor: cursor, head: cursor });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(checkedBefore);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
+                [expectedCursor, expectedCursor],
+            ]);
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedSecond);
+            expect(editor.state.selection.ranges.length).toBe(1);
+        },
+    );
+});

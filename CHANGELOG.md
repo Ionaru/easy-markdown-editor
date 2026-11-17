@@ -59,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons adding a cell at the end of a table row written without a leading pipe: at the end of `Apple | 3 |`, Bold gave `Apple | 3 |****`, and at the end of the header row the new cell turned the table into a paragraph. The cursor there now acts in the row's last cell, `Apple | **3** |`.
 - Toolbar style buttons treating a `>` four columns into a paragraph's continuation line as a quote marker: Bold on `>= 5` in an indented line gave `>**= 5**`. The `>` is now part of the text, and Strikethrough before a lone backslash on such a line inserts its empty pair instead of wrapping the paragraph.
 - Toolbar Bold and Italic buttons turning a line into a horizontal rule: after `** ` or `__ `, the empty pair made `** **`, which renders a rule that a second click couldn't remove. Nothing is inserted there now.
+- Toolbar Bold button reading a run of stars as its own empty pair when the stars belong to a bold span with text: in `(****( x(*=****=`, a cursor in the first run removed two stars instead of the bold. The bold now reads and comes off.
 
 ## [3.0.0-beta.1] - 2026-08-09
 
