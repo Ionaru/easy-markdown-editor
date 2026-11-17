@@ -123,19 +123,73 @@ const inlineContent = (state: EditorState, node: SyntaxNode): Span | null => {
     // the line break and that line's quote markers and indentation.
     if (node.name === "Task" && from < to && charAt(state, from) === "\n") {
         const next = state.doc.lineAt(from + 1);
-        from = Math.min(to, lineContentStart({ from: next.from - 1, to }, next));
+        from = Math.min(to, lineContentStart(state, { from: next.from - 1, to }, next));
     }
     return { from, to };
 };
 
 /**
  * Where a block's content starts on one of its lines: on a continuation line, after the quote
- * markers and indentation that belong to the blocks around it.
+ * markers and indentation that belong to the blocks around it. A `>` four or more columns in (past
+ * the line's start or the marker before it and the space that marker takes) is text, unless the
+ * tree shows a quote's mark there (a list item's indentation comes before it): `x\n    >= 5`
+ * goes on with `>= 5`.
  */
-export const lineContentStart = (block: Span, line: Line): number => {
+export const lineContentStart = (state: EditorState, block: Span, line: Line): number => {
     if (line.from <= block.from) return block.from;
-    return line.from + (/^(?:[ \t]*>)*[ \t]*/.exec(line.text)?.[0].length ?? 0);
+    const text = line.text;
+    let end = 0;
+    for (QUOTE_STEP.lastIndex = 0; QUOTE_STEP.exec(text); QUOTE_STEP.lastIndex = end) {
+        const mark = QUOTE_STEP.lastIndex - 1;
+        const indent = column(text, mark) - column(text, end) - (end > 0 && mark > end ? 1 : 0);
+        if (indent > 3) {
+            const node = treeAt(state, line.from + mark).resolveInner(line.from + mark, 1);
+            if (node.name !== "QuoteMark" || node.from !== line.from + mark) break;
+        }
+        end = mark + 1;
+    }
+    while (end < text.length && (text[end] === " " || text[end] === "\t")) end++;
+    return line.from + end;
 };
+
+/** Indentation and a `>` after it, from where the last match ended. */
+const QUOTE_STEP = /[ \t]*>/y;
+
+/** The column a position in a line's text sits at, tabs going on to the next multiple of four. */
+const column = (text: string, index: number): number => {
+    let width = 0;
+    for (let at = 0; at < index; at++) {
+        width = text[at] === "\t" ? width + 4 - (width % 4) : width + 1;
+    }
+    return width;
+};
+
+/**
+ * Whether a continuation line's text, from `start`, sits four or more columns past where the text
+ * after the block markers on the block's first line starts: it can start no block there (a fence,
+ * a thematic break, a quote), the line is the block's text. That text stands in for the content
+ * column of the blocks around the block (read from the line's start, so a long line's window
+ * reads it too); it may sit up to three columns past that, and a line up to three columns further
+ * in than it then counts as one that can start a block.
+ */
+export const indentedPast = (
+    state: EditorState,
+    block: Span,
+    line: Line,
+    start: number,
+): boolean => {
+    const width = column(state.sliceDoc(line.from, start), start - line.from);
+    if (width < 4) return false;
+    const first = state.doc.lineAt(block.from);
+    const prefix = FIRST_PREFIX.exec(lineHead(state, first))?.[0] ?? "";
+    // A block that starts further into a line with no markers (a long line's window in a lazy or
+    // indented line) may go on from lines above, whose markers aren't known: no line counts.
+    if (block.from > first.from + prefix.length && !/[^ \t]/.test(prefix)) return false;
+    return width >= column(prefix, prefix.length) + 4;
+};
+
+/** The quote and list markers and indentation a block's first line starts with. */
+const FIRST_PREFIX = /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)))*[ \t]*/;
 
 /** A blank line's text, as Markdown reads one: spaces and tabs only (a no-break space is text). */
 const isBlank = (text: string): boolean => !/[^ \t]/.test(text);
@@ -175,7 +229,9 @@ const opensBlock = (text: string, indented: boolean): boolean =>
  */
 export const isLazyUnderline = (state: EditorState, block: Span, line: Line): boolean =>
     line.from > block.from &&
-    isUnderlineText(state.sliceDoc(lineContentStart(block, line), Math.min(line.to, block.to)));
+    isUnderlineText(
+        state.sliceDoc(lineContentStart(state, block, line), Math.min(line.to, block.to)),
+    );
 
 /**
  * What a parse of a block's content alone puts before its first line: a no-break space where the
@@ -195,13 +251,15 @@ const CONTINUATION_INDENT = "    ";
 /**
  * What a parse of a block's content alone puts before a continuation line's text, which leaves
  * the line's prefix (quote markers, indentation) out: four spaces for a line that could start a
- * block (`opensBlock`); a no-break space for a blank one; one space after a line that ends with
+ * block (`opensBlock`); a no-break space for a blank one; four spaces for a line indented past the
+ * block's text (`indentedPast`), which stays its text whatever new or removed markers leave at its
+ * start (`**>** c` without its pair); one space after a line that ends with
  * an escaped line break, when the line has a prefix. Lezer's subscript (`~a\` then `b~`) runs on
  * over an escaped line break only into a line that starts at its first column, and that space
  * keeps it from running on where it doesn't. Otherwise nothing.
  */
 export const continuationLead = (state: EditorState, block: Span, line: Line): string => {
-    const start = lineContentStart(block, line);
+    const start = lineContentStart(state, block, line);
     const end = Math.min(line.to, block.to);
     const indented = /[ \t]/.test(charAt(state, start - 1));
     const text = state.sliceDoc(start, end);
@@ -210,6 +268,7 @@ export const continuationLead = (state: EditorState, block: Span, line: Line): s
     // A line of only whitespace that Lezer keeps in the block (after a hard break) would end the
     // paragraph on its own: a no-break space keeps it going, whitespace to the inline parse.
     if (!text.trim()) return "\u00a0";
+    if (indentedPast(state, block, line, start)) return CONTINUATION_INDENT;
     if (start === line.from || line.number === 1) return "";
     const above = state.doc.line(line.number - 1);
     let run = 0;
@@ -228,7 +287,7 @@ export const underlineAfter = (state: EditorState, block: Span): string => {
     if (state.sliceDoc(block.to, line.to).trim() !== "" || line.number >= state.doc.lines)
         return "";
     const next = state.doc.line(line.number + 1);
-    const start = lineContentStart(block, next);
+    const start = lineContentStart(state, block, next);
     const text = state.sliceDoc(start, next.to);
     if (!isUnderlineText(text)) return "";
     // A heading's underline, not a thematic break under a quote or list (`---` after `> a`), in
@@ -255,7 +314,7 @@ export const isStarRule = (text: string): boolean =>
     /^(?:[ \t]*(?:>|(?:[-+]|\d{1,9}[.)])(?=[ \t]|$)))*[ \t]*(?:\*[ \t]*){3,}$/.test(text);
 
 const inPrefix = (state: EditorState, block: Span, position: number): boolean =>
-    position < lineContentStart(block, state.doc.lineAt(position));
+    position < lineContentStart(state, block, state.doc.lineAt(position));
 
 /**
  * Calls visit for each block's part of the range, in order, until it returns false. A part leaves
@@ -341,7 +400,7 @@ const cursorPart = (
             plain = node;
             return false;
         }
-        const from = Math.max(block.from, lineContentStart(block, line));
+        const from = Math.max(block.from, lineContentStart(state, block, line));
         const to = Math.min(block.to, line.to);
         if (from <= to) segments.push({ from, to, block, content: block });
         else if (block.to < line.from) underline ??= block;

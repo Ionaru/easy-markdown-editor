@@ -7149,3 +7149,150 @@ describe("table rows without a leading pipe", () => {
         },
     );
 });
+
+describe("markers four columns into a continuation line", () => {
+    it.each<
+        [string, string, number, number, string, string, [number, number], [number, number], string]
+    >([
+        [
+            "a selection over text after a quote sign",
+            "The value must be\n    >= 5 to pass",
+            22,
+            26,
+            "**",
+            "The value must be\n    **>= 5** to pass",
+            [22, 30],
+            [22, 30],
+            "The value must be\n    >= 5 to pass",
+        ],
+        [
+            "a cursor in text after a quote sign",
+            "The value must be\n    >= 5 to pass",
+            22,
+            22,
+            "**",
+            "The value must be\n    **>=** 5 to pass",
+            [22, 28],
+            [22, 28],
+            "The value must be\n    >= 5 to pass",
+        ],
+        [
+            "a selection after a quote sign in a quote",
+            "> The value must be\n>     >= 5 to pass",
+            26,
+            30,
+            "**",
+            "> The value must be\n>     **>= 5** to pass",
+            [26, 34],
+            [26, 34],
+            "> The value must be\n>     >= 5 to pass",
+        ],
+        [
+            "a cursor before a lone backslash on a deep line",
+            "para\n    \\\nmore",
+            9,
+            9,
+            "~~",
+            "para\n    ~~~~\\\nmore",
+            [11, 11],
+            [9, 13],
+            "para\n    \\\nmore",
+        ],
+        [
+            "a cursor before a lone backslash on a deep line in a quote",
+            "> para\n>     \\\n> more",
+            13,
+            13,
+            "~~",
+            "> para\n>     ~~~~\\\n> more",
+            [15, 15],
+            [13, 17],
+            "> para\n>     \\\n> more",
+        ],
+        [
+            "a merge over a pair on a deep line's start",
+            "**a** b\n    **>** c",
+            0,
+            19,
+            "**",
+            "**a b\n    > c**",
+            [0, 15],
+            [0, 15],
+            "a b\n    > c",
+        ],
+        [
+            "a quote sign after a list item's indentation",
+            "1.  > a\n    > b",
+            14,
+            15,
+            "**",
+            "1.  > a\n    > **b**",
+            [14, 19],
+            [14, 19],
+            "1.  > a\n    > b",
+        ],
+        [
+            "a quote sign after a bullet item's indentation",
+            "- > a\n  > b",
+            10,
+            11,
+            "**",
+            "- > a\n  > **b**",
+            [10, 15],
+            [10, 15],
+            "- > a\n  > b",
+        ],
+        [
+            "a cursor before a lone backslash three columns in",
+            "para\n   \\\nmore",
+            8,
+            8,
+            "~~",
+            "~~para\n   \\\nmore~~",
+            [0, 18],
+            [0, 18],
+            "para\n   \\\nmore",
+        ],
+        [
+            "a cursor before a lone backslash in a list item",
+            "1.  a\n    \\\nmore",
+            10,
+            10,
+            "~~",
+            "1.  ~~a\n    \\\nmore~~",
+            [4, 20],
+            [4, 20],
+            "1.  a\n    \\\nmore",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            anchor,
+            head,
+            style,
+            expectedDoc,
+            expectedSelection,
+            activeAfter,
+            expectedSecond,
+        ) => {
+            expect.assertions(6);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
+                expectedSelection,
+            ]);
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedSecond);
+            expect(editor.state.selection.ranges.length).toBe(1);
+        },
+    );
+});

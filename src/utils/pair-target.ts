@@ -11,6 +11,7 @@ import { EditorState, type Line } from "@codemirror/state";
 import {
     contentLead,
     continuationLead,
+    indentedPast,
     isLazyUnderline,
     isWindowStart,
     lineContentStart,
@@ -392,11 +393,11 @@ const spansAround = (
     if (block.to - block.from > SEARCH_BLOCK) return [];
     const start = whole
         ? block.from
-        : Math.max(block.from, lineContentStart(block, state.doc.lineAt(target.from)));
+        : Math.max(block.from, lineContentStart(state, block, state.doc.lineAt(target.from)));
     const end = whole ? block.to : Math.min(block.to, state.doc.lineAt(target.to).to);
     // Not in a continuation line's prefix (quote markers, indentation).
     const edge = (position: number) =>
-        position >= lineContentStart(block, state.doc.lineAt(position)) &&
+        position >= lineContentStart(state, block, state.doc.lineAt(position)) &&
         !/[\udc00-\udfff]/.test(charAt(state, position)) &&
         !(
             isWordCharacter(charBefore(state, position)) &&
@@ -542,7 +543,9 @@ export const planWrap = (
  * Whether the toolbar's empty pair at a point would open a fence: three backticks or tildes or
  * more that start a line with text after them (and, for backticks, no backtick there). The fence
  * takes the rest of the block, and the pair never reads (R4f). A pair alone on its line is the
- * toolbar's empty pair still (R3o).
+ * toolbar's empty pair still (R3o). On a continuation line the pair must start the line's text,
+ * not indented past the block's (`indentedPast`: `a\n    ~~~~b` is the paragraph's text), and a
+ * list marker there is text too (`a\n2. ~~~~b`).
  */
 export const opensFence = (
     state: EditorState,
@@ -554,7 +557,13 @@ export const opensFence = (
     if ((char !== "`" && char !== "~") || 2 * marker.length < 3) return false;
     const line = state.doc.lineAt(at);
     const rest = state.sliceDoc(at, Math.min(line.to, block.to));
-    if (!FENCE_PREFIX.test(state.sliceDoc(line.from, at)) || !rest.trim()) return false;
+    if (!rest.trim()) return false;
+    if (line.from > block.from) {
+        if (at !== lineContentStart(state, block, line)) return false;
+        if (indentedPast(state, block, line, at)) return false;
+    } else if (!FENCE_PREFIX.test(state.sliceDoc(line.from, at))) {
+        return false;
+    }
     return char === "~" || !rest.includes("`");
 };
 
@@ -602,8 +611,9 @@ const strayBackticks = (state: EditorState, tree: Tree, block: Span): Span[] =>
 /**
  * Whether merging a pair would change the blocks: a continuation line without its marker would
  * be blank, which ends the paragraph (`` `\n` `` alone on its lines), or would open a quote, list,
- * heading or fence (`_>_` at a line's start, `` `**`` `` that leaves three backticks). Such a pair
- * stays, nested in the new one, since rule 9 keeps the blocks as they are.
+ * heading or fence (`_>_` at a line's start, `` `**`` `` that leaves three backticks; not on a
+ * line indented past the block's, `indentedPast`). Such a pair stays, nested in the new one, since
+ * rule 9 keeps the blocks as they are.
  */
 const uncoversBlock = (state: EditorState, block: Span, target: Span, pair: Pair): boolean =>
     [pair.open, pair.close].some((mark) => {
@@ -611,7 +621,7 @@ const uncoversBlock = (state: EditorState, block: Span, target: Span, pair: Pair
         if (mark.from === target.from || mark.to === target.to) return false;
         const line = state.doc.lineAt(mark.from);
         if (line.from <= block.from) return false;
-        const start = lineContentStart(block, line);
+        const start = lineContentStart(state, block, line);
         const end = Math.min(line.to, block.to);
         let rest = "";
         for (let at = start; at < end; at++) {
@@ -622,6 +632,7 @@ const uncoversBlock = (state: EditorState, block: Span, target: Span, pair: Pair
             }
         }
         if (!rest.trim()) return true;
+        if (indentedPast(state, block, line, start)) return false;
         const top = markdownLanguage.parser.parse(`x\n${rest}`).topNode;
         return top.firstChild?.name !== "Paragraph" || top.firstChild.nextSibling !== null;
     });
@@ -841,7 +852,7 @@ const widenOverWords = (state: EditorState, tree: Tree, block: Span, target: Spa
  */
 const widenToToken = (state: EditorState, tree: Tree, block: Span, target: Span): Span => {
     let { from, to } = target;
-    const start = Math.max(block.from, lineContentStart(block, state.doc.lineAt(from)));
+    const start = Math.max(block.from, lineContentStart(state, block, state.doc.lineAt(from)));
     const end = Math.min(block.to, state.doc.lineAt(to).to);
     while (from > start && !isSpace(charAt(state, from - 1))) from--;
     while (to < end && !isSpace(charAt(state, to))) to++;
@@ -861,7 +872,7 @@ const widenToLines = (
     all: boolean,
 ): Span => {
     const first = state.doc.lineAt(all ? block.from : target.from);
-    let from = Math.max(block.from, lineContentStart(block, first));
+    let from = Math.max(block.from, lineContentStart(state, block, first));
     let to = Math.min(block.to, state.doc.lineAt(all ? block.to : target.to).to);
     while (from < to && isSpace(charAt(state, from))) from++;
     while (to > from && isSpace(charAt(state, to - 1))) to--;
@@ -883,7 +894,7 @@ const LINK_BRACKETS = [
  */
 const widenOverBrackets = (state: EditorState, tree: Tree, block: Span, target: Span): Span => {
     let { from, to } = widenToToken(state, tree, block, target);
-    const start = Math.max(block.from, lineContentStart(block, state.doc.lineAt(from)));
+    const start = Math.max(block.from, lineContentStart(state, block, state.doc.lineAt(from)));
     const end = Math.min(block.to, state.doc.lineAt(to).to);
     const unescaped = (position: number) => backslashesBefore(state, position, start) % 2 === 0;
     let changed = true;
@@ -961,7 +972,7 @@ const contentText = (state: EditorState, block: Span): string => {
     for (let line = state.doc.lineAt(block.from); ; line = state.doc.line(line.number + 1)) {
         if (line.from > block.from) text += "\n" + continuationLead(state, block, line);
         if (isLazyUnderline(state, block, line)) text += "\\";
-        text += state.sliceDoc(lineContentStart(block, line), Math.min(line.to, block.to));
+        text += state.sliceDoc(lineContentStart(state, block, line), Math.min(line.to, block.to));
         if (line.to >= block.to) break;
     }
     return text + underlineAfter(state, block);
@@ -1104,7 +1115,7 @@ export const wrapsRender = (
     for (let line = state.doc.lineAt(block.from); line.to < block.to;) {
         line = state.doc.line(line.number + 1);
         if (!isLazyUnderline(state, block, line)) continue;
-        const at = lineContentStart(block, line);
+        const at = lineContentStart(state, block, line);
         const end = line.to;
         if (edits.some((edit) => edit.at >= at && edit.at <= end)) continue;
         edits.push({ at, to: at, insert: "\\", order: 4, wrap: -1, side: 0 });
@@ -1122,7 +1133,7 @@ export const wrapsRender = (
         ...edits.flatMap((edit) => (edit.at <= last ? [edit.at] : [])),
     );
     for (let line = state.doc.lineAt(block.from); ; line = state.doc.line(line.number + 1)) {
-        let position = lineContentStart(block, line);
+        let position = lineContentStart(state, block, line);
         const end = Math.min(line.to, blockEnd);
         // What stands in for a continuation line's prefix goes before any marker at its start.
         if (line.from > block.from) text += "\n" + continuationLead(state, block, line);

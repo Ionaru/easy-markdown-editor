@@ -826,7 +826,7 @@ const joinsSpan = (
     let start = Math.max(block.from, at - PARTNER_REACH);
     // On a continuation line, the scope starts after the line's prefix.
     if (start > block.from) {
-        start = Math.max(start, lineContentStart(block, state.doc.lineAt(start)));
+        start = Math.max(start, lineContentStart(state, block, state.doc.lineAt(start)));
     }
     const end = Math.min(block.to, at + PARTNER_REACH);
     if (!state.sliceDoc(start, Math.max(start, at - run)).includes(char)) {
@@ -1096,7 +1096,7 @@ const blockText = (state: EditorState, block: Span, cuts: Span[], until?: number
     const stop = Math.min(block.to, until ?? block.to);
     let text = contentLead(state, block);
     for (let line = state.doc.lineAt(block.from); ; line = state.doc.line(line.number + 1)) {
-        let position = lineContentStart(block, line);
+        let position = lineContentStart(state, block, line);
         const end = Math.min(line.to, stop);
         if (line.from > block.from) text += "\n";
         if (line.from > block.from) text += continuationLead(state, block, line);
@@ -1505,7 +1505,9 @@ const takesPartner = (state: EditorState, span: SyntaxNode, mark: SyntaxNode): b
     if (!other || !block) return false;
     let from = Math.max(block.from, other.from - PARTNER_REACH);
     // On a continuation line, the scope starts after the line's prefix.
-    if (from > block.from) from = Math.max(from, lineContentStart(block, state.doc.lineAt(from)));
+    if (from > block.from) {
+        from = Math.max(from, lineContentStart(state, block, state.doc.lineAt(from)));
+    }
     const scope = { from, to: Math.min(block.to, other.to + PARTNER_REACH) };
     const cut = { from: mark.from, to: mark.to };
     const offset = blockText(state, scope, [cut], other.from).length;
