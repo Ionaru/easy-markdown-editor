@@ -7928,3 +7928,87 @@ describe("selections over an empty pair and a backslash", () => {
         },
     );
 });
+
+describe("custom marker closers in italics", () => {
+    it.each<
+        [
+            string,
+            string,
+            number,
+            number,
+            string,
+            [number, number] | null,
+            string,
+            [number, number],
+            [number, number] | null,
+            string,
+        ]
+    >([
+        [
+            "a custom closer between two underscores",
+            "&amp;\\~~~==  \n____~~_**",
+            0,
+            7,
+            "~",
+            null,
+            "~&amp;\\~==  \n____~_**",
+            [0, 18],
+            [0, 18],
+            "&amp;\\~==  \n_____**",
+        ],
+        [
+            "a custom pair before an italic",
+            "~a~ _b_",
+            1,
+            1,
+            "~",
+            [0, 3],
+            "a _b_",
+            [0, 0],
+            null,
+            "~a~ _b_",
+        ],
+        [
+            "a custom pair inside an italic",
+            "*~a~*",
+            2,
+            2,
+            "~",
+            [1, 4],
+            "*a*",
+            [1, 1],
+            null,
+            "*~a~*",
+        ],
+    ])(
+        "must remove only the custom pair for %s",
+        (
+            _name,
+            document,
+            anchor,
+            head,
+            style,
+            activeBefore,
+            expectedDocument,
+            expectedRange,
+            activeAfter,
+            secondDocument,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(activeBefore);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            const range = editor.state.selection.main;
+            expect([range.anchor, range.head]).toEqual(expectedRange);
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(secondDocument);
+        },
+    );
+});

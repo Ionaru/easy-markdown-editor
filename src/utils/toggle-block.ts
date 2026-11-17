@@ -1234,6 +1234,9 @@ const redundantPairs = (state: EditorState, tree: Tree, block: Span | null, pair
         const outer = spanOf(outside, side > 0 ? -1 : 1);
         const inner = spanOf(inside, side);
         if (!outer || !inner || NODE_STYLES[outer.name] !== NODE_STYLES[inner.name]) continue;
+        // A span whose content is the marker itself (`_~_` around a configured `~` closer) lies
+        // on both sides of it, not inside the pair.
+        if (outer.from === inner.from) continue;
         const open = inner.firstChild;
         const close = inner.lastChild;
         if (!open || !close || open.from === close.from) continue;
