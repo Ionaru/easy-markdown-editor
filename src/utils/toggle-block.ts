@@ -1073,7 +1073,7 @@ const readsOutside = (
     let last = line;
     while (last.number < state.doc.lines && last.to < line.to + PARTNER_REACH) {
         const next = state.doc.line(last.number + 1);
-        if (!next.text.trim()) break;
+        if (isBlank(next.text)) break;
         last = next;
     }
     const to = last.to;
@@ -1088,6 +1088,9 @@ const readsOutside = (
     }
     return !markerAround(EditorState.create({ doc: text }), parsed, cursor);
 };
+
+/** A blank line: only spaces and tabs (a no-break space is text, and its line joins a paragraph). */
+const isBlank = (text: string): boolean => /^[ \t]*$/.test(text);
 
 /** A change to the document: `from`..`to` replaced with `insert`. */
 type Edit = Span & { insert: string };
@@ -1151,12 +1154,12 @@ const joinsCode = (state: EditorState, at: number, marker: string): boolean => {
     let last = line;
     for (let number = line.number - 1; number >= 1; number--) {
         const above = state.doc.line(number);
-        if (!above.text.trim() || line.from - above.from > PARTNER_REACH) break;
+        if (isBlank(above.text) || line.from - above.from > PARTNER_REACH) break;
         first = above;
     }
     for (let number = line.number + 1; number <= state.doc.lines; number++) {
         const below = state.doc.line(number);
-        if (!below.text.trim() || below.to - line.to > PARTNER_REACH) break;
+        if (isBlank(below.text) || below.to - line.to > PARTNER_REACH) break;
         last = below;
     }
     const before = state.sliceDoc(first.from, at);

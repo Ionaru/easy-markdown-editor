@@ -8012,3 +8012,53 @@ describe("custom marker closers in italics", () => {
         },
     );
 });
+
+describe("no-break space lines", () => {
+    it.each<[string, string, number, string, number, [number, number]]>([
+        [
+            "an empty line above a line of a no-break space and stray backticks",
+            "\n       \n \\~_``  \n]",
+            0,
+            "````\n       \n \\~_``  \n]",
+            2,
+            [0, 4],
+        ],
+        [
+            "an empty line above a no-break space line and a code span opener",
+            "\n \nsome ``code",
+            0,
+            "````\n \nsome ``code",
+            2,
+            [0, 4],
+        ],
+        [
+            "an empty line above a line of plain spaces",
+            "\n    \n \\~_``  \n]",
+            0,
+            "``\n    \n \\~_``  \n]",
+            1,
+            [0, 2],
+        ],
+        ["an empty line between two lines of text", "a\n\nc", 2, "a\n``\nc", 3, [2, 4]],
+    ])(
+        "must toggle Code on %s and restore it",
+        (_name, document, cursor, expectedDoc, expectedCursor, active) => {
+            expect.assertions(6);
+
+            const editor = getEditor(document, { anchor: cursor, head: cursor });
+            expect(checkBlock(editor, "`")).toBeNull();
+
+            toggleBlock(editor, "`");
+            expect(editor.state.doc.toString()).toBe(expectedDoc);
+            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
+                [expectedCursor, expectedCursor],
+            ]);
+            const after = checkBlock(editor, "`");
+            expect(after === null ? null : [after.from, after.to]).toEqual(active);
+
+            toggleBlock(editor, "`");
+            expect(editor.state.doc.toString()).toBe(document);
+            expect(editor.state.selection.ranges.length).toBe(1);
+        },
+    );
+});

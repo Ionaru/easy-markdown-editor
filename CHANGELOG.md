@@ -64,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons with several cursors adding a pair that a second click couldn't remove, when a cursor that gets no pair and one that does merged into one selection after the toggle. Such cursors now get no pair unless the merged result reads and restores.
 - Toolbar style buttons not reading their own result after a selection across a line that ends in a backslash: Italic gave `x __\` and `_a_`, then showed Italic as inactive, and a second click added escapes. The selection now reads the pair before the backslash, and the second click removes both pairs.
 - Toolbar buttons for a custom `~` marker removing underscores next to the pair's closer: an italic `_~_` around the closer was removed with it. Only the custom pair comes off now.
+- Toolbar Code button on an empty line above a line holding a no-break space pairing with stray backticks below: the new pair turned the lines between into code, and a second click removed the stray backticks. The pair now takes a longer run that nothing below can close.
 
 ## [3.0.0-beta.1] - 2026-08-09
 
