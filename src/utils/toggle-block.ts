@@ -6,6 +6,7 @@ import {
     EditorSelection,
     EditorState,
     type SelectionRange,
+    type Text,
 } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
@@ -85,7 +86,7 @@ interface Step {
  */
 export const checkBlock = (editor: EditorView, characters: string): BlockMatch | null => {
     const { state } = editor;
-    const range = state.selection.main;
+    const range = madeStart(state, characters) ?? state.selection.main;
     const tree = readingTreeFor(state, range);
     if (!tree) return null;
     const read = readParts(state, tree, range, characters, false);
@@ -99,21 +100,53 @@ export const checkBlock = (editor: EditorView, characters: string): BlockMatch |
 };
 
 /**
+ * The selections toggles left active, by document, with the markers they toggled and a point in
+ * the content of the main range's first pair (R9a): until the document or the selection changes,
+ * the main range reads as the toggle left it. The parser may never get to the end of a large
+ * selection (CodeMirror parses up to 100000 characters past the viewport), and reading every part
+ * of one costs more than R4a allows even where it has.
+ */
+const made = new WeakMap<Text, { selection: EditorSelection; characters: string; at: number }>();
+
+/** A main range longer than this that a toggle left active reads its first pair only. */
+const MADE_READ = 2000;
+
+/**
+ * Where to read a large main range a toggle left active, still as it left it (`made`): its first
+ * part's pair, which every part being in one makes the range's (rule 1), read at a point in it.
+ */
+const madeStart = (state: EditorState, characters: string): Span | null => {
+    const range = state.selection.main;
+    const toggled = made.get(state.doc);
+    if (range.to - range.from <= MADE_READ || toggled?.characters !== characters) return null;
+    if (!toggled.selection.eq(state.selection)) return null;
+    return { from: toggled.at, to: toggled.at };
+};
+
+/**
  * Toggles a block of text to be formatted. Every selection range is toggled on its own, but
  * ranges that land on the same pair or text change it once.
  */
 export const toggleBlock = (editor: EditorView, characters: string) => {
-    const { changes, selection } = planToggle(editor.state, characters, true);
+    const { changes, selection, active } = planToggle(editor.state, characters, true);
     // Its own undo step, never joined with typing or another command just before it (R4b).
     editor.dispatch({ changes, selection, annotations: isolateHistory.of("full") });
+    const { doc } = editor.state;
+    if (active === null) made.delete(doc);
+    else made.set(doc, { selection: editor.state.selection, characters, at: active });
     editor.focus();
 };
 
-/** A toggle's changes, the selection after them, and the markers of pairs its new pairs merge. */
+/**
+ * A toggle's changes, the selection after them, the markers of pairs its new pairs merge, and
+ * where every part of the main range ends up in a pair, some of them new ones, a point in the
+ * content of the first one's (`made`); else null.
+ */
 interface Toggle {
     changes: ChangeSet;
     selection: EditorSelection;
     merged: Span[];
+    active: number | null;
 }
 
 /**
@@ -148,7 +181,7 @@ const planToggle = (state: EditorState, characters: string, whole: boolean): Tog
                 const merged = steps.flatMap((step) =>
                     (step.add?.merged ?? []).flatMap(({ open, close }) => [open, close]),
                 );
-                return { plans, changes, results, merged };
+                return { plans, changes, results, merged, map };
             }
             for (const key of more) kept.add(key);
         }
@@ -175,10 +208,19 @@ const planToggle = (state: EditorState, characters: string, whole: boolean): Tog
         }
         if (dropped.size) planned = plan(dropped);
     }
+    const main = planned.plans[state.selection.mainIndex] ?? [];
+    const first = main[0];
+    let active: number | null = null;
+    if (first && main.some((step) => step.add) && main.every((step) => step.add || step.keep)) {
+        // Past the new opener (and an escape put in with it), or the kept one.
+        const at = first.keep?.open.to ?? first.add?.from ?? first.part.from;
+        active = planned.map(at, first.keep ? -1 : 1);
+    }
     return {
         changes: planned.changes,
         selection: EditorSelection.create(planned.results, state.selection.mainIndex),
         merged: planned.merged,
+        active,
     };
 };
 

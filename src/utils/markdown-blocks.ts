@@ -720,7 +720,7 @@ export const treeFor = (state: EditorState, ranges: readonly Span[], wait: numbe
  * The tree for reading the pressed state, which runs on every update and so never waits for the
  * parser (R4a): the editor's tree, or a region parse, or null for a selection that reaches past
  * the parsed tree and is too large to parse at once (it reads inactive until the parser gets
- * there).
+ * there, unless a toggle left it active, R9a).
  */
 export const readingTreeFor = (state: EditorState, range: Span): Tree | null => {
     const tree = latestTree(state);

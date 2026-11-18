@@ -8370,3 +8370,81 @@ describe("waiting for a list item's text below its marker", () => {
         },
     );
 });
+
+describe("large selections a toggle styled", () => {
+    const notes = (wrap: string) =>
+        Array.from(
+            { length: 8000 },
+            (_, i) => wrap + "Meeting note " + i + ": call the supplier about the order." + wrap,
+        ).join("\n\n");
+    const NOTES = notes("");
+
+    it.each<[string, string, [number, number], string, string, [number, number], [number, number]]>(
+        [
+            [
+                "bold over every note of a 440 KB document",
+                NOTES,
+                [0, 438888],
+                "**",
+                notes("**"),
+                [0, 470888],
+                [0, 54],
+            ],
+            [
+                "italic over every note of a 440 KB document",
+                NOTES,
+                [0, 438888],
+                "*",
+                notes("*"),
+                [0, 454888],
+                [0, 52],
+            ],
+            [
+                "strikethrough over every note of a 440 KB document",
+                NOTES,
+                [0, 438888],
+                "~~",
+                notes("~~"),
+                [0, 470888],
+                [0, 54],
+            ],
+            [
+                "bold over three short paragraphs (unchanged)",
+                "one\n\ntwo\n\nthree",
+                [0, 14],
+                "**",
+                "**one**\n\n**two**\n\n**three**",
+                [0, 27],
+                [0, 7],
+            ],
+            [
+                "bold over 2000 short paragraphs (unchanged)",
+                "word\n\n".repeat(2000).trimEnd(),
+                [0, 11998],
+                "**",
+                "**word**\n\n".repeat(2000).trimEnd(),
+                [0, 19998],
+                [0, 8],
+            ],
+        ],
+    )(
+        "must read %s as styled after the click and restore it",
+        (_name, document, [anchor, head], style, result, afterRange, activeAfter) => {
+            expect.assertions(6);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString() === result).toBe(true);
+            const range = editor.state.selection.main;
+            expect([range.anchor, range.head]).toEqual(afterRange);
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString() === document).toBe(true);
+            expect(editor.state.selection.ranges.length).toBe(1);
+        },
+    );
+});

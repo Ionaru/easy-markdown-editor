@@ -67,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar Code button on an empty line above a line holding a no-break space pairing with stray backticks below: the new pair turned the lines between into code, and a second click removed the stray backticks. The pair now takes a longer run that nothing below can close.
 - Toolbar style buttons misreading long quotes in large documents before the background parse reached the cursor: on the last line of a quote of a few hundred lines, Italic in `*i*` showed as inactive and a click added `**` after it instead of removing the italic. The buttons now trust the parsed text only as far as the editor's parse got.
 - Toolbar style buttons acting on a list marker instead of the item's text in large documents before the background parse reached the cursor: with the cursor on `- ` and `**word**` on the next line, Bold showed as active but a click inserted `****` at the marker. The click now acts on the item's text.
+- Toolbar style buttons staying inactive after styling a large selection: selecting all of a note of about 100 KB and clicking Bold bolded every paragraph, but the Bold button stayed off. The selection now reads as active right after the click.
 
 ## [3.0.0-beta.1] - 2026-08-09
 
