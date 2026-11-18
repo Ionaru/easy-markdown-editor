@@ -1438,6 +1438,10 @@ const redundantPairs = (state: EditorState, tree: Tree, block: Span | null, pair
         const outer = spanOf(outside, side > 0 ? -1 : 1);
         const inner = spanOf(inside, side);
         if (!outer || !inner || NODE_STYLES[outer.name] !== NODE_STYLES[inner.name]) continue;
+        // The outer pair holds the removed one, and the inner pair lies inside it: a sibling span
+        // whose marker only touches the removed pair's (`**a**~~**b**~~`) styles none of its text.
+        if (outer.from > pair.open.from || outer.to < pair.close.to) continue;
+        if (inner.from < pair.open.to || inner.to > pair.close.from) continue;
         // A span whose content is the marker itself (`_~_` around a configured `~` closer) lies
         // on both sides of it, not inside the pair.
         if (outer.from === inner.from) continue;

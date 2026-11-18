@@ -8950,3 +8950,107 @@ describe("deep quote marks on continuation lines", () => {
         },
     );
 });
+
+describe("inner spans next to a touching sibling", () => {
+    type Range = [number, number];
+    type Span = Range | null;
+
+    it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
+        [
+            "Strikethrough off around a bold word next to another bold word",
+            "Due **Friday**~~**Monday**~~",
+            [20, 20],
+            "~~",
+            [14, 28],
+            "Due **Friday****Monday**",
+            [18, 18],
+            null,
+            "Due **Friday****~~Monday~~**",
+        ],
+        [
+            "Strikethrough off around a bold price next to another bold price",
+            "Price: **$10**~~**$12**~~ today",
+            [19, 19],
+            "~~",
+            [14, 25],
+            "Price: **$10****$12** today",
+            [17, 17],
+            null,
+            "Price: **$10****$~~12~~** today",
+        ],
+        [
+            "Strikethrough off around an italic word next to another italic word",
+            "*see*~~*this*~~",
+            [9, 9],
+            "~~",
+            [5, 15],
+            "*see**this*",
+            [7, 7],
+            null,
+            "*see**~~this~~*",
+        ],
+        [
+            "Strikethrough off between two italic pairs",
+            "*~~*a*~~*",
+            [4, 4],
+            "~~",
+            [1, 8],
+            "*a*",
+            [1, 1],
+            null,
+            "*~~a~~*",
+        ],
+        [
+            "Strikethrough off between two bold pairs",
+            "**~~**a**~~**",
+            [6, 6],
+            "~~",
+            [2, 11],
+            "**a**",
+            [2, 2],
+            null,
+            "**~~a~~**",
+        ],
+        [
+            "Strikethrough off around a bold word a space after another bold word",
+            "Due **Friday** ~~**Monday**~~",
+            [21, 21],
+            "~~",
+            [15, 29],
+            "Due **Friday** **Monday**",
+            [19, 19],
+            null,
+            "Due **Friday** **~~Monday~~**",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            active,
+            expectedDocument,
+            expectedSelection,
+            activeAfter,
+            again,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(active);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
+                expectedSelection,
+            );
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(again);
+        },
+    );
+});

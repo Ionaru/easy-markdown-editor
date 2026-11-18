@@ -72,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons in an empty heading with closing hashes gluing the pair to them: Bold in `#  #` gave `#  ****#`, which reads as heading text, so the button stayed inactive and a second click escaped the stars. The pair now goes between the hashes, `# **** #`, and with a single space between them nothing is inserted.
 - Toolbar Strikethrough button opening a code block on a quote line indented with a tab after `>` and holding only a backslash: the inserted `~~~~` turned the rest of the quote into code. A tab after `>` now counts to the next tab stop, as in the preview, and nothing is inserted there.
 - Toolbar buttons for custom markers such as `==` missing a pair whose closer follows a `>` deep in a continuation line: in `Use ==this` above `    >== that`, the button showed inactive and a click added another pair that never read. Such a `>` is now text, as the preview reads it, and Bold above a line like `    >--- | ---` no longer takes it for a table row.
+- Toolbar Strikethrough button removing the bold of a struck bold word when another bold word touched it: in `Due **Friday**~~**Monday**~~`, removing Strikethrough also removed Monday's bold. Only the strikethrough markers now come off.
 
 ## [3.0.0-beta.1] - 2026-08-09
 
