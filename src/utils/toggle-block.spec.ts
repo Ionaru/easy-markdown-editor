@@ -8605,3 +8605,118 @@ describe("block syntax a removal uncovers", () => {
         },
     );
 });
+
+describe("empty headings with a closing sequence", () => {
+    type Range = [number, number];
+    type Span = Range | null;
+
+    it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
+        [
+            "Bold in an empty heading",
+            "#  #",
+            [2, 2],
+            "**",
+            null,
+            "# **** #",
+            [4, 4],
+            [2, 6],
+            "#  #",
+        ],
+        [
+            "Bold in an empty level 2 heading between paragraphs",
+            "Notes\n\n##  ##\n\nmore",
+            [10, 10],
+            "**",
+            null,
+            "Notes\n\n## **** ##\n\nmore",
+            [12, 12],
+            [10, 14],
+            "Notes\n\n##  ##\n\nmore",
+        ],
+        [
+            "Bold off in an empty heading",
+            "# **** #",
+            [4, 4],
+            "**",
+            [2, 6],
+            "#  #",
+            [2, 2],
+            null,
+            "# **** #",
+        ],
+        [
+            "Bold in an empty heading with one space",
+            "# #",
+            [2, 2],
+            "**",
+            null,
+            "# #",
+            [2, 2],
+            null,
+            "# #",
+        ],
+        [
+            "code in an empty heading in a list item",
+            "- ##  ##",
+            [5, 5],
+            "`",
+            null,
+            "- ## `` ##",
+            [6, 6],
+            [5, 7],
+            "- ##  ##",
+        ],
+        [
+            "Bold in a heading with text and a closing sequence",
+            "## Title ##",
+            [5, 5],
+            "**",
+            null,
+            "## **Title** ##",
+            [3, 12],
+            [3, 12],
+            "## Title ##",
+        ],
+        [
+            "Bold in an empty heading without a closing sequence",
+            "## ",
+            [3, 3],
+            "**",
+            null,
+            "## ****",
+            [5, 5],
+            [3, 7],
+            "## ",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            active,
+            expectedDocument,
+            expectedSelection,
+            activeAfter,
+            again,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(active);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
+                expectedSelection,
+            );
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(again);
+        },
+    );
+});

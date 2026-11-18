@@ -102,12 +102,13 @@ export const contentAround = (state: EditorState, node: SyntaxNode): Span | null
 const inlineContent = (state: EditorState, node: SyntaxNode): Span | null => {
     if (!INLINE_BLOCKS.has(node.name)) return null;
     let { from, to } = node;
+    let closing: Span | undefined;
     if (node.name === "Task") {
         from = node.getChild("TaskMarker")?.to ?? from;
     } else if (node.name.startsWith("ATXHeading")) {
         const marks = node.getChildren("HeaderMark");
         from = marks[0]?.to ?? from;
-        const closing = marks.length > 1 ? marks.at(-1) : undefined;
+        closing = marks.length > 1 ? marks.at(-1) : undefined;
         if (closing) to = closing.from;
     } else if (node.name.startsWith("SetextHeading")) {
         const underline = node.getChild("HeaderMark");
@@ -119,6 +120,13 @@ const inlineContent = (state: EditorState, node: SyntaxNode): Span | null => {
     // Only spaces and tabs: a no-break space at the start keeps a line from reading as a block.
     while (from < to && /[ \t]/.test(charAt(state, from))) from++;
     while (to > from && /[ \t]/.test(charAt(state, to - 1))) to--;
+    // An empty heading with a closing sequence (`#  #`): a pair goes past the space the opening
+    // `#`s need and before the one the closing `#`s need (`# **** #`, C9-6). With a single space
+    // or tab between them no point keeps both, so it has no content and takes no pair (R4f).
+    if (closing && from === to) {
+        const start = (node.getChild("HeaderMark")?.to ?? closing.from) + 1;
+        return start < closing.from ? { from: start, to: closing.from - 1 } : null;
+    }
     // A task whose text starts on a later line (`- [ ] \n  a`) has its content start there, past
     // the line break and that line's quote markers and indentation.
     if (node.name === "Task" && from < to && charAt(state, from) === "\n") {

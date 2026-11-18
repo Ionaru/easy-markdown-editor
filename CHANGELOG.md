@@ -69,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons acting on a list marker instead of the item's text in large documents before the background parse reached the cursor: with the cursor on `- ` and `**word**` on the next line, Bold showed as active but a click inserted `****` at the marker. The click now acts on the item's text.
 - Toolbar style buttons staying inactive after styling a large selection: selecting all of a note of about 100 KB and clicking Bold bolded every paragraph, but the Bold button stayed off. The selection now reads as active right after the click.
 - Toolbar style buttons turning a line into another block when removing a style at its start: Bold off on `**1. Introduction**` gave an ordered list, and Italic off on `*```js*` opened a code block that ran to the end of the document. The character that would start the block now gets a backslash, as in `1\. Introduction`.
+- Toolbar style buttons in an empty heading with closing hashes gluing the pair to them: Bold in `#  #` gave `#  ****#`, which reads as heading text, so the button stayed inactive and a second click escaped the stars. The pair now goes between the hashes, `# **** #`, and with a single space between them nothing is inserted.
 
 ## [3.0.0-beta.1] - 2026-08-09
 
