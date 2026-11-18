@@ -9291,3 +9291,85 @@ describe("custom marker scans split at no run", () => {
         },
     );
 });
+
+describe("code spans over a lazy underline", () => {
+    type Range = [number, number];
+    type Span = Range | null;
+
+    it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
+        [
+            "code on backticks after a code span over a lazy ===",
+            "> ``q\n===\nr`` x `a``",
+            [16, 18],
+            "`",
+            null,
+            "> ``q\n===\nr`` x ``` `a`` ```",
+            [16, 28],
+            [16, 28],
+            "> ``q\n===\nr`` x `a``",
+        ],
+        [
+            "a configured __ in a URL after a code span over a lazy ===",
+            "> ``q\n===\nr`` x http://x.y__-http://x.y</b>",
+            [26, 26],
+            "__",
+            null,
+            "> ``q\n===\nr`` x http://x.y__-http://x.y</b>",
+            [26, 26],
+            null,
+            "> ``q\n===\nr`` x http://x.y__-http://x.y</b>",
+        ],
+        [
+            "code off on a code span over a lazy --- in a list item",
+            "- ``q\n---\nr`` x `a``",
+            [16, 18],
+            "`",
+            [11, 20],
+            "- ``q\n---\nr x `a",
+            [14, 16],
+            null,
+            "- ``q\n---\nr x `` `a ``",
+        ],
+        [
+            "code on backticks after a code span in a quote",
+            "> ``q r`` x `a``",
+            [12, 14],
+            "`",
+            null,
+            "> ``q r`` x ``` `a`` ```",
+            [12, 24],
+            [12, 24],
+            "> ``q r`` x `a``",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            active,
+            expectedDocument,
+            expectedSelection,
+            activeAfter,
+            again,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(active);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
+                expectedSelection,
+            );
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(again);
+        },
+    );
+});

@@ -442,10 +442,11 @@ const escapedContent = (
 
 /**
  * What a block's content renders as: its nodes (with each offset taken back past the
- * backslashes in `added`, which must each start an escape) and, for markers the parser doesn't
- * know, their text pairs, read without the backslashes in `lazy` (a lazy underline's `===` is one
- * run, which pairs with nothing, R3k); read by the editor's grammar (subscripts and superscripts
- * as text) or, with `preview`, without them. Null when a backslash in `added` escapes nothing.
+ * backslashes in `added`, which must each start an escape but a lazy underline's) and, for
+ * markers the parser doesn't know, their text pairs, read without the backslashes in `lazy` (a
+ * lazy underline's `===` is one run, which pairs with nothing, R3k); read by the editor's grammar
+ * (subscripts and superscripts as text) or, with `preview`, without them. Null when a backslash
+ * in `added` other than a lazy underline's escapes nothing.
  */
 const renderShape = (
     { text, added, lazy }: { text: string; added: number[]; lazy: number[] },
@@ -453,7 +454,10 @@ const renderShape = (
     preview: boolean,
 ): string | null => {
     const back = (offset: number) => offset - added.filter((at) => at < offset).length;
-    const owned = new Set(added);
+    // A lazy underline's backslash only keeps the line from reading as an underline: in a code
+    // span, which a lazy line can go on in, it escapes nothing, and the text reads the same (C9-14).
+    const owned = new Set(added.filter((at) => !lazy.includes(at)));
+    const optional = new Set(lazy);
     const nodes: string[] = [];
     const literal: Span[] = [];
     let scripts = 0;
@@ -461,7 +465,9 @@ const renderShape = (
     previewParser ??= editor.configure({ remove: ["Subscript", "Superscript"] });
     (preview ? previewParser : editor).parse(text).iterate({
         enter: (ref) => {
-            if (ref.name === "Escape" && owned.delete(ref.from)) return false;
+            if (ref.name === "Escape" && (owned.delete(ref.from) || optional.has(ref.from))) {
+                return false;
+            }
             if (LITERAL_NODES.has(ref.name)) literal.push({ from: ref.from, to: ref.to });
             if (SCRIPT_NODES.has(ref.name)) scripts++;
             else if (!(scripts && ref.name === "Escape")) {
@@ -513,7 +519,8 @@ const escapesKeep = (
     return [false, true].some((preview) => {
         const key = `shape ${preview} ${characters} ${block.from}-${block.to} ${JSON.stringify(cuts)}`;
         const before = cached(state, tree, key, () => renderShape(plain, characters, preview));
-        return renderShape(escaped, characters, preview) === before;
+        // A shape that can't be read (an escape that escapes nothing) keeps nothing (C9-14).
+        return before !== null && renderShape(escaped, characters, preview) === before;
     });
 };
 

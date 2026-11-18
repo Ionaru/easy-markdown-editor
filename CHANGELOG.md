@@ -75,6 +75,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar Strikethrough button removing the bold of a struck bold word when another bold word touched it: in `Due **Friday**~~**Monday**~~`, removing Strikethrough also removed Monday's bold. Only the strikethrough markers now come off.
 - Toolbar style buttons pairing a stray marker next to the new pair with a later marker: Italic on `word` in `**word and 2*3` gave `***word* and 2*3`, which renders `*word* and 2` in italics. The stray marker now gets a backslash when it would pair on.
 - Toolbar buttons for custom markers such as `==` deleting characters in text with very long runs without spaces: the scan for pairs could stop inside `===` or after a backslash and read part of it as a marker, so a click removed it. Selecting a paragraph longer than 4000 characters now inserts no pair, since such a pair never reads as active.
+- Toolbar style buttons adding backslashes that changed the text once the style was removed, in a quote or list item whose code span runs over a lazy `===` line: Code on `a` ` ` left a different code span after a second click. The backslashes are now checked there too.
 
 ## [3.0.0-beta.1] - 2026-08-09
 
