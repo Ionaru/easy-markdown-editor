@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons misreading long quotes in large documents before the background parse reached the cursor: on the last line of a quote of a few hundred lines, Italic in `*i*` showed as inactive and a click added `**` after it instead of removing the italic. The buttons now trust the parsed text only as far as the editor's parse got.
 - Toolbar style buttons acting on a list marker instead of the item's text in large documents before the background parse reached the cursor: with the cursor on `- ` and `**word**` on the next line, Bold showed as active but a click inserted `****` at the marker. The click now acts on the item's text.
 - Toolbar style buttons staying inactive after styling a large selection: selecting all of a note of about 100 KB and clicking Bold bolded every paragraph, but the Bold button stayed off. The selection now reads as active right after the click.
+- Toolbar style buttons turning a line into another block when removing a style at its start: Bold off on `**1. Introduction**` gave an ordered list, and Italic off on `*```js*` opened a code block that ran to the end of the document. The character that would start the block now gets a backslash, as in `1\. Introduction`.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

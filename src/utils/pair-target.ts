@@ -1180,9 +1180,10 @@ const emptyHolds = (text: string, tree: Tree, cursor: number, empty: Set<number>
  * markers (`*` + `**~b~**` reads as `*(**~b~**)*`) and reads active at the toggled selection, or
  * with `exact`, whose markers are exactly the new ones; an empty pair must hold as `emptyHolds`
  * says. Markers the parser doesn't know must pair by `markerTextPairs`. Text in `cuts` (the
- * markers other ranges remove) is left out. The content leaves out the prefixes of continuation
- * lines (quote markers, list indentation), which would otherwise read as code or quotes on their
- * own.
+ * markers other ranges remove) is left out, or replaced with a cut's `insert` (the escapes that
+ * keep the blocks as those removals would leave them, R9b). The content leaves out the prefixes
+ * of continuation lines (quote markers, list indentation), which would otherwise read as code or
+ * quotes on their own.
  */
 export const wrapsRender = (
     state: EditorState,
@@ -1190,7 +1191,7 @@ export const wrapsRender = (
     wraps: Wrap[],
     characters: string,
     exact = false,
-    cuts: Span[] = [],
+    cuts: (Span & { insert?: string })[] = [],
 ): boolean[] => {
     // The editor's markdown grammar (GFM, as easymde.ts sets it up) without the HTML parser it
     // nests into every tag, which adds nothing to the inline structure read here and makes a line
@@ -1245,8 +1246,8 @@ export const wrapsRender = (
                 edits.push({ at: mark.from, to: mark.to, insert: "", order: 3, wrap: -1, side: 0 });
         }
     });
-    for (const cut of cuts) {
-        edits.push({ at: cut.from, to: cut.to, insert: "", order: 3, wrap: -1, side: 0 });
+    for (const { from, to, insert = "" } of cuts) {
+        edits.push({ at: from, to, insert, order: insert ? 2 : 3, wrap: -1, side: 0 });
     }
     // A lazy underline line that the new pairs leave as it is (one they change is no underline;
     // `- ``` ` is a list item, which the escape would hide).

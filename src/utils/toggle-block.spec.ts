@@ -3776,7 +3776,7 @@ describe("joined targets of several ranges", () => {
                 [0, 7],
                 [8, 15],
             ],
-            ">`-é`",
+            "\\>`-é`",
         ],
         [
             "a removal that would break the pair of another range",
@@ -8445,6 +8445,163 @@ describe("large selections a toggle styled", () => {
             toggleBlock(editor, style);
             expect(editor.state.doc.toString() === document).toBe(true);
             expect(editor.state.selection.ranges.length).toBe(1);
+        },
+    );
+});
+
+describe("block syntax a removal uncovers", () => {
+    type Range = [number, number];
+
+    it.each<[string, string, Range, string, Range, string, Range, string]>([
+        [
+            "a numbered title",
+            "**1. Introduction**",
+            [6, 6],
+            "**",
+            [0, 19],
+            "1\\. Introduction",
+            [5, 5],
+            "1\\. **Introduction**",
+        ],
+        [
+            "a numbered heading between paragraphs",
+            "Chapters\n\n**2. Methods**\n\nWe measured it.",
+            [14, 14],
+            "**",
+            [10, 24],
+            "Chapters\n\n2\\. Methods\n\nWe measured it.",
+            [13, 13],
+            "Chapters\n\n**2\\.** Methods\n\nWe measured it.",
+        ],
+        [
+            "a fence opener",
+            "*```js*\n\nmore text",
+            [3, 3],
+            "*",
+            [0, 7],
+            "\\```js\n\nmore text",
+            [3, 3],
+            "*\\```js*\n\nmore text",
+        ],
+        ["a quote mark", "_> quoted_", [4, 4], "_", [0, 10], "\\> quoted", [4, 4], "\\> _quoted_"],
+        [
+            "a heading mark",
+            "*# not a heading*",
+            [5, 5],
+            "*",
+            [0, 17],
+            "\\# not a heading",
+            [5, 5],
+            "\\# *not* a heading",
+        ],
+        [
+            "two numbered paragraphs",
+            "**1. one**\n\n**2. two**",
+            [0, 21],
+            "**",
+            [0, 10],
+            "1\\. one\n\n2\\. two",
+            [0, 16],
+            "**1\\. one**\n\n**2\\. two**",
+        ],
+    ])(
+        "must escape the block syntax that removing the style uncovers in %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            active,
+            expectedDocument,
+            expectedSelection,
+            again,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(active);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
+                expectedSelection,
+            );
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(again);
+        },
+    );
+
+    it.each<[string, string, Range, string, Range, string, Range, string]>([
+        [
+            "a plain title",
+            "**Introduction**",
+            [6, 6],
+            "**",
+            [0, 16],
+            "Introduction",
+            [4, 4],
+            "**Introduction**",
+        ],
+        [
+            "a year with no dot after it",
+            "**2026 plans**",
+            [6, 6],
+            "**",
+            [0, 14],
+            "2026 plans",
+            [4, 4],
+            "**2026** plans",
+        ],
+        [
+            "a heading's text",
+            "# **Title**",
+            [5, 5],
+            "**",
+            [2, 11],
+            "# Title",
+            [3, 3],
+            "# **Title**",
+        ],
+        [
+            "a number on a paragraph's continuation line",
+            "Steps to take\n**2. then this**",
+            [20, 20],
+            "**",
+            [14, 30],
+            "Steps to take\n2. then this",
+            [18, 18],
+            "Steps to take\n2. **then** this",
+        ],
+    ])(
+        "must add no escape where removing the style uncovers no block syntax in %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            active,
+            expectedDocument,
+            expectedSelection,
+            again,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(active);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
+                expectedSelection,
+            );
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(again);
         },
     );
 });

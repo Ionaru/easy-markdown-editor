@@ -654,6 +654,8 @@ const planChanges = (
     const remove = ({ from, to }: Span) => specs.set(`${from}-${to}`, { from, to });
     // The pairs removed, each with the text its removal deletes.
     const cuts = new Map<string, { span: Span; marks: Span[] }>();
+    // The markers removed from pairs with text, by block (R9b).
+    const removed: { mark: Span; block: Span }[] = [];
     for (const step of steps) {
         if (!step.remove || cuts.has(pairKey(step.remove))) continue;
         const block = step.part.block;
@@ -663,6 +665,9 @@ const planChanges = (
             remove(open);
             remove(close);
             marks.push(open, close);
+            if (block && !emptyLayers(state.sliceDoc(pair.open.to, pair.close.from), characters)) {
+                removed.push({ mark: open, block }, { mark: close, block });
+            }
         }
         const { open, close } = step.remove;
         cuts.set(pairKey(step.remove), { span: { from: open.from, to: close.to }, marks });
@@ -692,10 +697,24 @@ const planChanges = (
             remove(pair.close);
         }
     }
+    // The escapes that keep the blocks as the removals leave them (R9b).
+    let keeping: number[] = [];
+    if (removed.length) {
+        const edits: Edit[] = [
+            ...[...specs.values()].map((spec) => ({ ...(spec as Span), insert: "" })),
+            ...inserts.map((spec) => {
+                const { from, insert } = spec as { from: number; insert: string };
+                return { from, to: from, insert };
+            }),
+            ...[...escapes].map((at) => ({ from: at, to: at, insert: "\\" })),
+        ];
+        keeping = blockEscapes(state, tree, removed, edits);
+        for (const at of keeping) escapes.add(at);
+    }
     for (const at of escapes) inserts.push({ from: at, insert: "\\" });
     return {
         specs: [...specs.values(), ...inserts],
-        breaking: breaking(state, tree, adds, cuts, characters),
+        breaking: breaking(state, tree, adds, cuts, characters, keeping),
     };
 };
 
@@ -903,10 +922,11 @@ const holdTogether = (
 
 /**
  * For each new pair that holds without the removals but not with them (a backtick a removed code
- * span leaves closes new code), the removed pair nearest it. Ranges whose changes interact form
- * one group (R3m), so those pairs stay. An empty pair outside any block is read with the
- * paragraph its line joins (`` `a`` b` `` above a blank line: without its marks, the freed
- * ```` `` ```` closes the new pair into code).
+ * span leaves closes new code, or a line that the escapes keeping the blocks join to it, R9b:
+ * `` ` `` above a line that would otherwise start a list item), the removed pair nearest it.
+ * Ranges whose changes interact form one group (R3m), so those pairs stay. An empty pair outside
+ * any block is read with the paragraph its line joins (`` `a`` b` `` above a blank line: without
+ * its marks, the freed ```` `` ```` closes the new pair into code).
  */
 const breaking = (
     state: EditorState,
@@ -914,6 +934,7 @@ const breaking = (
     adds: { steps: Step[]; target: Span }[],
     cuts: Map<string, { span: Span; marks: Span[] }>,
     characters: string,
+    escapes: number[],
 ): string[] => {
     const found: string[] = [];
     if (!cuts.size) return found;
@@ -940,7 +961,12 @@ const breaking = (
         const wraps = [...new Set(indexes.flatMap((index) => adds[index]?.steps[0]?.add ?? []))];
         if (!near.length || !wraps.length) continue;
         const before = wrapsRender(state, block, wraps, characters);
-        const marks = near.flatMap(([, { marks }]) => marks);
+        const marks = [
+            ...near.flatMap(([, { marks }]) => marks),
+            ...escapes
+                .filter((at) => block.from <= at && at <= block.to)
+                .map((at) => ({ from: at, to: at, insert: "\\" })),
+        ];
         const after = wrapsRender(state, block, wraps, characters, false, marks);
         wraps.forEach((wrap, at) => {
             if (!before[at] || after[at]) return;
@@ -1230,6 +1256,139 @@ const groupByBlock = (adds: { steps: Step[] }[]): Map<number, number[]> => {
 /** The distance between two spans; 0 when they overlap or touch. */
 const gap = (a: Span | undefined, b: Span): number =>
     a ? Math.max(0, a.from - b.to, b.from - a.to) : Number.MAX_SAFE_INTEGER;
+
+/**
+ * Whether a pair's content is the toolbar's empty pairs, nested (rule 5: `~~**|**~~` in `*`):
+ * nothing, or marker text mirrored around its middle. Removing a layer of them gives back what
+ * the toolbar had, whatever block it forms for now (R3h), so it takes no escape (R9b).
+ */
+const emptyLayers = (content: string, characters: string): boolean =>
+    content.length % 2 === 0 &&
+    Array.from(content).every((char) => isMarkerCharacter(char) || characters.includes(char)) &&
+    Array.from(content).reverse().join("") === content;
+
+/** Characters that may start block syntax a removal uncovers (R9b), before a cheaper look. */
+const BLOCK_START = /^[-+*>#<=_|:~`[\d]/;
+
+/** Nodes of the block structure, which a removal leaves as it is (R9b). */
+const BLOCK_NODES =
+    /^(?:Document|Blockquote|BulletList|OrderedList|ListItem|Paragraph|Task|ATXHeading\d|SetextHeading\d|FencedCode|CodeBlock|HTMLBlock|CommentBlock|ProcessingInstructionBlock|LinkReference|HorizontalRule|Table|TableHeader|TableRow|TableCell)$/;
+
+/**
+ * The blocks around an offset of a parse: each one's name and how many lines above the offset's
+ * it starts, innermost first.
+ */
+const blocksAt = (text: string, parsed: Tree, offset: number): string => {
+    const path: string[] = [];
+    for (let node: SyntaxNode | null = parsed.resolveInner(offset, 1); node; node = node.parent) {
+        if (!BLOCK_NODES.test(node.name)) continue;
+        path.push(`${node.name}:${text.slice(node.from, offset).split("\n").length}`);
+    }
+    return path.join(" ");
+};
+
+/**
+ * Escapes that keep a toggle's removals from changing the blocks (R9b). Where a line's text, with
+ * a removed marker gone from its start (or from its end, or between), would start or become block
+ * syntax it wasn't (a list item, an ATX heading, a quote, a fence, an HTML block, a setext
+ * underline, a thematic break, a table's delimiter row, a link definition), the character that
+ * starts it gets a backslash, as R3f does for new pairs (C9-4: `**1. Introduction**` gives
+ * `1\. Introduction`; an ordered list's `.` or `)`). Where escaping that one character leaves the
+ * rest of its run to read otherwise than the run made literal (`` \``` `` pairing with a later
+ * ```` `` ````), every character of the run gets one. The line is read in a parse of the document
+ * around it (from `parseStart`, with the toggle's `edits`), as the document reads it, and must
+ * then sit in the blocks it sat in. A line whose text starts with new markers, or that no escape
+ * keeps (indentation a removed code span leaves), stays as the removal leaves it.
+ */
+const blockEscapes = (
+    state: EditorState,
+    tree: Tree,
+    removed: { mark: Span; block: Span }[],
+    edits: Edit[],
+): number[] => {
+    const found: number[] = [];
+    const lines = new Map<number, Span>();
+    for (const { mark, block } of removed) lines.set(state.doc.lineAt(mark.from).from, block);
+    // The edits by position, so each line looks at its own (many removals in one toggle).
+    const sorted = [...edits].sort((a, b) => a.from - b.from);
+    const near = (from: number, to: number): Edit[] => {
+        let low = 0;
+        let high = sorted.length;
+        while (low < high) {
+            const middle = (low + high) >> 1;
+            if ((sorted[middle]?.from ?? 0) < from) low = middle + 1;
+            else high = middle;
+        }
+        // Edits don't overlap: only the one right before may reach in.
+        while (low > 0 && (sorted[low - 1]?.to ?? 0) >= from) low--;
+        const out: Edit[] = [];
+        for (let index = low; index < sorted.length; index++) {
+            const edit = sorted[index] as Edit;
+            if (edit.from > to) break;
+            if (edit.to >= from) out.push(edit);
+        }
+        return out;
+    };
+    const escape = (from: number): Edit => ({ from, to: from, insert: "\\" });
+    for (const [from, block] of [...lines].sort(([a], [b]) => a - b)) {
+        const line = state.doc.lineAt(from);
+        const end = Math.min(line.to, block.to);
+        const own = near(line.from, line.to);
+        const gone = (at: number) =>
+            own.some((edit) => !edit.insert && edit.from <= at && at < edit.to);
+        const inserted = (at: number) => own.some((edit) => edit.insert && edit.from === at);
+        // The first character the edits leave on the line's text, where nothing new comes first.
+        let at = line.from <= block.from ? block.from : lineContentStart(state, block, line);
+        while (at < end && !inserted(at) && (gone(at) || /[ \t]/.test(charAt(state, at)))) at++;
+        if (at >= end || inserted(at) || !BLOCK_START.test(charAt(state, at))) continue;
+        // From the start of the top-level block around it where that is within reach (the blocks
+        // above don't matter; a table's header row does), on to the block's end within reach (a
+        // run's other characters may pair further on)
+        let top = tree.resolveInner(block.from, 1);
+        while (top.parent && top.parent.name !== "Document") top = top.parent;
+        const outer = Math.min(top.from, block.from);
+        const reach = Math.max(0, line.from - PARTNER_REACH, state.doc.lineAt(outer).from);
+        const begin = parseStart(state, tree, line.from, reach);
+        const start = begin?.from ?? state.doc.lineAt(reach).from;
+        // and the line after it (a setext heading's underline: `- [x] a\n  ===` holds no task).
+        let last = state.doc.lineAt(Math.min(block.to, line.to + PARTNER_REACH)).to;
+        if (last < state.doc.length) last = state.doc.lineAt(last + 1).to;
+        // The escapes found so far (lines in order) that the parse covers.
+        let since = found.length;
+        while (since > 0 && (found[since - 1] ?? 0) >= start) since--;
+        const changes = [
+            ...(begin?.carried ?? []),
+            ...near(start, last),
+            ...found.slice(since).map(escape),
+        ];
+        const read = (more: Edit[]) => {
+            const all = [...changes, ...more];
+            const text = sliceEdited(state, start, last, all);
+            const offset = sliceEdited(state, start, at, all).length;
+            return { text, blocks: blocksAt(text, markdownLanguage.parser.parse(text), offset) };
+        };
+        const carried = begin?.carried ?? [];
+        const text = sliceEdited(state, start, last, carried);
+        const offset = sliceEdited(state, start, at, carried).length;
+        const before = blocksAt(text, markdownLanguage.parser.parse(text), offset);
+        if (read([]).blocks === before) continue;
+        // An ordered list's marker: the `.` or `)` after the digits.
+        let first = at;
+        while (/\d/.test(charAt(state, first)) && !gone(first)) first++;
+        if (first > at && !/[.)]/.test(charAt(state, first))) continue;
+        const run = [first];
+        const char = charAt(state, first);
+        let next = first + 1;
+        while (next < end && !gone(next) && charAt(state, next) === char) run.push(next++);
+        const one = read([escape(first)]);
+        const all = run.length > 1 ? read(run.map(escape)) : one;
+        const keeps = (result: typeof one) => result.blocks === before;
+        const same = () => otherStyles(one.text, undefined) === otherStyles(all.text, undefined);
+        if (keeps(one) && (all === one || !keeps(all) || same())) found.push(first);
+        else if (keeps(all)) found.push(...run);
+    }
+    return found;
+};
 
 /**
  * The text a pair's removal deletes: its markers, and for code the space inside each marker that
