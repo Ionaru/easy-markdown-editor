@@ -9601,3 +9601,96 @@ describe("dropped groups of ranges", () => {
         },
     );
 });
+
+describe("code pairs that would open a fence on a continuation line", () => {
+    type Range = [number, number];
+    type Span = Range | null;
+
+    it.each<[string, string, Range[], string, Span, string, Range[], Span, string]>([
+        [
+            "code over a tag line after a code run",
+            "`` x `\n </b>\nc",
+            [[8, 14]],
+            "`",
+            null,
+            "``` `` x `\n </b>\nc ```",
+            [[0, 22]],
+            [0, 22],
+            "`` x `\n </b>\nc",
+        ],
+        [
+            "code over a list marker line after a code run",
+            "`` x `\n2. b\nc",
+            [[7, 13]],
+            "`",
+            null,
+            "``` `` x `\n2. b\nc ```",
+            [[0, 21]],
+            [0, 21],
+            "`` x `\n2. b\nc",
+        ],
+        [
+            "code over a tag line with text after a code run",
+            "`` x `\n </b> b\nc",
+            [[8, 14]],
+            "`",
+            null,
+            "`` x `\n ```</b> b```\nc",
+            [[8, 20]],
+            [8, 20],
+            "`` x `\n </b> b\nc",
+        ],
+        [
+            "code over a tag line in a quote",
+            "> `` x `\n> </b>\n> c",
+            [[9, 17]],
+            "`",
+            null,
+            "> `` x `\n> ```</b>```\n> c",
+            [[11, 21]],
+            [11, 21],
+            "> `` x `\n> </b>\n> c",
+        ],
+        [
+            "code over a list marker line with no code run above",
+            "a\n2. b\nc",
+            [[2, 6]],
+            "`",
+            null,
+            "a\n`2. b`\nc",
+            [[2, 8]],
+            [2, 8],
+            "a\n2. b\nc",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            ranges,
+            style,
+            active,
+            expectedDocument,
+            expectedRanges,
+            activeAfter,
+            again,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getMultiEditor(document, ranges);
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(active);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual(
+                expectedRanges,
+            );
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(again);
+        },
+    );
+});

@@ -737,18 +737,24 @@ export const planWrap = (
  * takes the rest of the block, and the pair never reads (R4f). A pair alone on its line is the
  * toolbar's empty pair still (R3o). On a continuation line the pair must start the line's text,
  * not indented past the block's (`indentedPast`: `a\n    ~~~~b` is the paragraph's text), and a
- * list marker there is text too (`a\n2. ~~~~b`).
+ * list marker there is text too (`a\n2. ~~~~b`). With `close`, the opener of a pair with text
+ * whose closer is there: its marker alone is the run, and a closer on the line is in the info
+ * string (`a\n ```</b>\nc```` opens a fence, `a\n ```b``` ` doesn't).
  */
 export const opensFence = (
     state: EditorState,
     block: Span,
     at: number,
     marker: string,
+    close?: number,
 ): boolean => {
     const char = marker.charAt(0);
-    if ((char !== "`" && char !== "~") || 2 * marker.length < 3) return false;
+    const run = close === undefined ? 2 * marker.length : marker.length;
+    if ((char !== "`" && char !== "~") || run < 3) return false;
     const line = state.doc.lineAt(at);
-    const rest = state.sliceDoc(at, Math.min(line.to, block.to));
+    const end = Math.min(line.to, block.to);
+    const rest = state.sliceDoc(at, end);
+    if (close !== undefined && close <= end && char === "`") return false;
     if (!rest.trim()) return false;
     if (line.from > block.from) {
         if (at !== lineContentStart(state, block, line)) return false;
@@ -1359,7 +1365,13 @@ export const wrapsRender = (
             line.number < state.doc.lines && isDelimiterRow(state, state.doc.line(line.number + 1))
         );
     };
-    const allowed = wraps.map((wrap) => ![wrap.from, wrap.to, ...wrap.escapes].some(inTableRow));
+    // A continuation line that could open a block gets four spaces before it in the parse above
+    // (`continuationLead`), which hides a fence a new opener at its start opens in the document.
+    const allowed = wraps.map(
+        (wrap) =>
+            ![wrap.from, wrap.to, ...wrap.escapes].some(inTableRow) &&
+            (wrap.from === wrap.to || !opensFence(state, block, wrap.from, wrap.marker, wrap.to)),
+    );
     if (!isMarkdownMarker(characters)) {
         const literal: Span[] = [];
         const parsed = markdownLanguage.parser.parse(text);

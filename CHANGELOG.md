@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons adding backslashes that changed the text once the style was removed, in a quote or list item whose code span runs over a lazy `===` line: Code on `a` ` ` left a different code span after a second click. The backslashes are now checked there too.
 - Toolbar style buttons slowing down in paragraphs with many HTML tags and stray markers: a click took about 0.7 s with 250 tags. It now takes about a sixth of that.
 - Toolbar style buttons with several selection ranges removing styles when the new pairs for a group of ranges were dropped: Strikethrough with two ranges over `~~x~~` and a code span removed the strikethrough on `x`, and a second click didn't restore it. Such a group now changes nothing.
+- Toolbar Code button opening a code block on a paragraph's continuation line: with a stray backtick run above, Code on a line starting with ` </b>` or `2. b` put ` ``` ` at its start, which turned the rest of the document into code. Such a pair is no longer inserted.
 
 ## [3.0.0-beta.1] - 2026-08-09
 
