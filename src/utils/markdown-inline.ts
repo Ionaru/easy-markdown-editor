@@ -144,12 +144,16 @@ export const isEscapable = (char: string): boolean => /^[!-/:-@[-`{-~]$/.test(ch
  * doesn't count, nor does a run of the marker's character longer than the marker; a character
  * escaped with a backslash is text and ends a run (R3f: `==\===` pairs); an occurrence opens when
  * it is left-flanking and closes when it is right-flanking, and a closer takes the nearest open
- * opener.
+ * opener. With `cut`, the text starts inside its block, after openers it doesn't show: a
+ * right-flanking occurrence with no opener open in the text may close one of those, so it opens
+ * nothing, and only the pairs every number of such openers gives come back (C9-12: whether the
+ * first `==` of `b==c==d` closes or opens depends on the text before it).
  */
 export const markerTextPairs = (
     text: string,
     literal: Span[],
     characters: string,
+    cut = false,
 ): [number, number][] => {
     const length = characters.length;
     const repeated = characters.split("").every((char) => char === characters.charAt(0));
@@ -185,7 +189,7 @@ export const markerTextPairs = (
         const right =
             !isSpace(before) && (!isPunctuation(before) || isSpace(after) || isPunctuation(after));
         if (!inLiteral && right && open.length > 0) pairs.push([open.pop() ?? at, at]);
-        else if (!inLiteral && left) open.push(at);
+        else if (!inLiteral && left && !(cut && right)) open.push(at);
         at = text.indexOf(characters, end);
     }
     return pairs;
@@ -274,16 +278,20 @@ export const cached = <T>(state: EditorState, tree: Tree, key: string, compute: 
 };
 
 /** How far around a span the scan for pairs of marker text reaches, in characters (R4a, R7b). */
-const TEXT_PAIR_REACH = 4000;
+export const TEXT_PAIR_REACH = 4000;
 
 /** A scan's ends are moved out to multiples of this, so spans near each other share one scan. */
 const TEXT_PAIR_STEP = 1000;
 
 /**
  * Pairs of marker text in a block (`markerTextPairs`) around a span, as document positions. The
- * scan covers the block within about `TEXT_PAIR_REACH` of the span (`textPairScope`), so a long
+ * scan covers the block within at least `TEXT_PAIR_REACH` of the span (`textPairScope`), so a long
  * paragraph costs no more on every update than a short one, as the parsed styles' readings
- * (R7b); a pair with a marker further away than that doesn't count.
+ * (R7b); a pair with a marker further away than that may not count. A scan that starts inside
+ * the block, or in a block read from inside its line (`opened`: a long line's window), keeps
+ * only the pairs that the text before it can't change (`markerTextPairs`'s `cut`), and none
+ * where it can't be bounded without splitting a run of the marker's characters or an escape
+ * (R8c).
  */
 export const textPairs = (
     state: EditorState,
@@ -291,34 +299,58 @@ export const textPairs = (
     block: Span,
     around: Span,
     characters: string,
+    opened: boolean,
 ): [number, number][] => {
-    const scope = textPairScope(state, block, around);
-    return cached(state, tree, `pairs ${scope.from}-${scope.to} ${characters}`, () =>
-        scanTextPairs(state, tree, scope, characters),
+    const scope = textPairScope(state, block, around, characters);
+    if (!scope) return [];
+    const cut = opened || scope.from > block.from;
+    return cached(state, tree, `pairs ${scope.from}-${scope.to} ${cut} ${characters}`, () =>
+        scanTextPairs(state, tree, scope, characters, cut),
     );
 };
 
 /**
  * The part of a block a scan for marker text pairs around a span covers: the block, or where it
- * reaches further than `TEXT_PAIR_REACH` past the span, from and to whitespace about that far out
- * (a marker's flanking and a backslash before it read as in the whole block). A start on a
- * continuation line's prefix moves to the line break before it, which the scan blanks with it.
+ * reaches further than `TEXT_PAIR_REACH` past the span, from and to a multiple of
+ * `TEXT_PAIR_STEP` at least that far out. An end goes on outwards (within one step, else back
+ * towards the span) to a point where it splits nothing a marker's reading depends on: no
+ * character of the marker on either side of it (a run's length and flanking read as in the whole
+ * block) and no backslash before it (C9-12: `\==` cut after the backslash would read a marker).
+ * A start on a continuation line's prefix moves to the line break before it, which the scan
+ * blanks with it. Null where no such point lies outside the span.
  */
-const textPairScope = (state: EditorState, block: Span, around: Span): Span => {
+const textPairScope = (
+    state: EditorState,
+    block: Span,
+    around: Span,
+    characters: string,
+): Span | null => {
+    const own = (char: string) => char !== "" && characters.includes(char);
+    const clean = (at: number) =>
+        charAt(state, at - 1) !== "\\" && !own(charAt(state, at - 1)) && !own(charAt(state, at));
+    // The first clean point from `start` stepping by `step`, then the other way within `limit`.
+    const cut = (start: number, step: -1 | 1, edge: number, limit: number): number | null => {
+        for (let at = start; at !== start + step * TEXT_PAIR_STEP; at += step) {
+            if (at === edge || clean(at)) return at;
+        }
+        for (let at = start - step; at !== limit; at -= step) if (clean(at)) return at;
+        return null;
+    };
     let { from, to } = block;
     const start = Math.floor((around.from - TEXT_PAIR_REACH) / TEXT_PAIR_STEP) * TEXT_PAIR_STEP;
     if (start > from) {
-        const space = /\s/.exec(state.sliceDoc(start, around.from));
-        from = start + (space?.index ?? 0);
+        const at = cut(start, -1, from, around.from);
+        if (at === null) return null;
+        from = at;
         const line = state.doc.lineAt(from);
         const prefix = /^(?:[ \t]*>)*[ \t]*/.exec(line.text)?.[0].length ?? 0;
         if (line.from > block.from && from < line.from + prefix) from = line.from - 1;
     }
     const end = Math.ceil((around.to + TEXT_PAIR_REACH) / TEXT_PAIR_STEP) * TEXT_PAIR_STEP;
     if (end < to) {
-        const text = state.sliceDoc(around.to, end);
-        const space = text.search(/\s\S*$/);
-        to = space < 0 ? end : around.to + space;
+        const at = cut(end, 1, to, around.to);
+        if (at === null) return null;
+        to = at;
     }
     return { from, to };
 };
@@ -328,6 +360,7 @@ const scanTextPairs = (
     tree: Tree,
     scope: Span,
     characters: string,
+    cut: boolean,
 ): [number, number][] => {
     const literal: Span[] = [];
     const marks = new Set<number>();
@@ -345,7 +378,7 @@ const scanTextPairs = (
         const length = quotePrefix(head.slice(1), (mark) => marks.has(start + mark));
         return "\n" + " ".repeat(length) + head.slice(1 + length);
     });
-    return markerTextPairs(text, literal, characters).map(([open, close]) => [
+    return markerTextPairs(text, literal, characters, cut).map(([open, close]) => [
         scope.from + open,
         scope.from + close,
     ]);

@@ -1261,6 +1261,19 @@ export const isWindowStart = (state: EditorState, position: number): boolean => 
     return true;
 };
 
+/**
+ * Whether a position's block is read from inside its line: the region parse that reads it starts
+ * there (a long line's window, `lineWindow`), and never sees the line's text before it.
+ */
+export const readFromInsideLine = (state: EditorState, position: number): boolean => {
+    const line = state.doc.lineAt(position);
+    return regionsOf(state).some(({ ranges }) =>
+        ranges.some(
+            (range) => line.from < range.from && range.from <= position && position <= range.to,
+        ),
+    );
+};
+
 /** The region parses of the last tree `regionTree` built for the document. */
 const regionsOf = (state: EditorState): Parsed[] => regions.get(state.doc)?.used ?? [];
 

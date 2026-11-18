@@ -18,6 +18,7 @@ import {
     lineContentStart,
     linePrefixEnd,
     type Part,
+    readFromInsideLine,
     rowCells,
     trimPart,
     underlineAfter,
@@ -51,6 +52,7 @@ import {
     styleOf,
     stylePair,
     type SyntaxNode,
+    TEXT_PAIR_REACH,
     textPairs,
     type Tree,
 } from "./markdown-inline.js";
@@ -650,7 +652,8 @@ export const planWrap = (
         // Marker text pairs inside the target merge too (`==a== b` + `==` gives `==a b==`), and
         // so do the parsed spans the marker reads as its own (`~~a~~ b` + `~`, R4g).
         const length = characters.length;
-        for (const [open, close] of textPairs(state, tree, block, target, characters)) {
+        const opened = readFromInsideLine(state, block.from);
+        for (const [open, close] of textPairs(state, tree, block, target, characters, opened)) {
             if (open < target.from || target.to < close + length) continue;
             const pair = {
                 open: { from: open, to: open + length },
@@ -869,7 +872,8 @@ const textLiteralsAround = (
     characters: string,
 ): number[] => {
     const owned = new Set<number>();
-    for (const [open, close] of textPairs(state, tree, block, target, characters)) {
+    const opened = readFromInsideLine(state, block.from);
+    for (const [open, close] of textPairs(state, tree, block, target, characters, opened)) {
         for (let at = 0; at < characters.length; at++) owned.add(open + at).add(close + at);
     }
     const free = (at: number) =>
@@ -957,7 +961,8 @@ const widenOverTextPairs = (
     target: Span,
     characters: string,
 ): Span => {
-    const pairs = textPairs(state, tree, block, target, characters);
+    const opened = readFromInsideLine(state, block.from);
+    const pairs = textPairs(state, tree, block, target, characters, opened);
     const length = characters.length;
     let { from, to } = target;
     for (;;) {
@@ -1363,6 +1368,10 @@ export const wrapsRender = (
         );
         return wraps.map((wrap, index) => {
             const close = (closes[index] ?? 0) - wrap.marker.length;
+            // A pair longer than the reading's reach would read as none (R8c, R4f): its markers
+            // and target, with every escape counted in.
+            const length = wrap.to - wrap.from + 2 * wrap.marker.length + wrap.escapes.length;
+            if (length > TEXT_PAIR_REACH) return false;
             return !!allowed[index] && pairs.has(`${opens[index] ?? -1}-${close}`);
         });
     }

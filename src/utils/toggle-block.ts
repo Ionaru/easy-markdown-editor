@@ -22,6 +22,7 @@ import {
     lineContentStart,
     parseStart,
     type Part,
+    readFromInsideLine,
     readingTreeFor,
     treeFor,
     underlineAfter,
@@ -50,6 +51,7 @@ import {
     styleOf,
     stylePair,
     type SyntaxNode,
+    TEXT_PAIR_REACH,
     textPairs,
     type Tree,
 } from "./markdown-inline.js";
@@ -1849,7 +1851,8 @@ const findTextPair = (
         ? { from: Math.min(part.block.from, part.from), to: Math.max(part.block.to, part.to) }
         : state.doc.lineAt(part.from);
     const length = characters.length;
-    const pairs = textPairs(state, tree, scope, part, characters);
+    const opened = !!part.block && readFromInsideLine(state, part.block.from);
+    const pairs = textPairs(state, tree, scope, part, characters, opened);
     // The part as it is first, then moved past the marker characters at its edges (rule 1), the
     // innermost pair that holds it; an escaped character is text, which it doesn't move past.
     let best: [number, number] | null = null;
@@ -1858,6 +1861,8 @@ const findTextPair = (
         if (index > 0 && from === part.from && to === part.to) continue;
         for (const [open, close] of pairs) {
             if (open > from || to > close + length) continue;
+            // A longer pair reads as none, wherever the cursor is in it (R8c).
+            if (close + length - open > TEXT_PAIR_REACH) continue;
             if (!best || close - open < best[1] - best[0]) best = [open, close];
         }
         if (best) break;

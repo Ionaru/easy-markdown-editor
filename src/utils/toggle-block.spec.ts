@@ -9164,3 +9164,130 @@ describe("stray markers a new pair would pair with", () => {
         },
     );
 });
+
+describe("custom marker scans split at no run", () => {
+    type Range = [number, number];
+    type Span = Range | null;
+    const fox = "The quick brown fox jumps over the lazy dog. ".repeat(120);
+
+    it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
+        [
+            "a cursor after an opener whose closer run lies past the scan",
+            "x ==b" + "c".repeat(4993) + "===d tail",
+            [4, 4],
+            "==",
+            null,
+            "x ==b" + "c".repeat(4993) + "===d tail",
+            [4, 4],
+            null,
+            "x ==b" + "c".repeat(4993) + "===d tail",
+        ],
+        [
+            "a cursor far after an escaped opener",
+            "x " + "a".repeat(997) + "\\==" + "b".repeat(4300) + "== y",
+            [5200, 5200],
+            "==",
+            null,
+            "x " + "a".repeat(997) + "\\==" + "b".repeat(4300) + "== y",
+            [5200, 5200],
+            null,
+            "x " + "a".repeat(997) + "\\==" + "b".repeat(4300) + "== y",
+        ],
+        [
+            "a cursor in a long word between marker runs",
+            "x ==" + "b".repeat(4992) + "===d y",
+            [5, 5],
+            "==",
+            null,
+            "x ==" + "b".repeat(4992) + "===d y",
+            [5, 5],
+            null,
+            "x ==" + "b".repeat(4992) + "===d y",
+        ],
+        [
+            "a selection longer than the scan",
+            fox + "end",
+            [0, 5403],
+            "==",
+            null,
+            fox + "end",
+            [0, 5403],
+            null,
+            fox + "end",
+        ],
+        [
+            "a configured == pair far into a paragraph",
+            fox + "a ==marked== b",
+            [5406, 5406],
+            "==",
+            [5402, 5412],
+            fox + "a marked b",
+            [5404, 5404],
+            null,
+            fox + "a ==marked== b",
+        ],
+        [
+            "a configured ~ pair far into a paragraph",
+            fox + "a ~sub~ b",
+            [5404, 5404],
+            "~",
+            [5402, 5407],
+            fox + "a sub b",
+            [5403, 5403],
+            null,
+            fox + "a ~sub~ b",
+        ],
+        [
+            "a configured == pair",
+            "a ==marked== b",
+            [6, 6],
+            "==",
+            [2, 12],
+            "a marked b",
+            [4, 4],
+            null,
+            "a ==marked== b",
+        ],
+        [
+            "a word far into a paragraph",
+            fox + "word",
+            [5402, 5402],
+            "==",
+            null,
+            fox + "==word==",
+            [5400, 5408],
+            [5400, 5408],
+            fox + "word",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            active,
+            expectedDocument,
+            expectedSelection,
+            activeAfter,
+            again,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(active);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
+                expectedSelection,
+            );
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(again);
+        },
+    );
+});
