@@ -2599,15 +2599,18 @@ describe("ranges whose changes interact", () => {
             [[2, 12]],
         ],
         [
-            "a cursor and a selected dash join into one pair with escaped underscores",
+            "a cursor and a selected dash that keep their own pairs once the stray underscores are escaped",
             "__def() )-_)",
             [
                 [4, 4],
                 [9, 10],
             ],
             "__",
-            "\\_\\___def() )-\\_)__",
-            [[4, 19]],
+            "\\_\\___def__() __)-_)__",
+            [
+                [4, 11],
+                [14, 22],
+            ],
         ],
         [
             "the same after other text before the pair",
@@ -2617,8 +2620,11 @@ describe("ranges whose changes interact", () => {
                 [12, 13],
             ],
             "__",
-            "x \\_\\___ab cd) )-\\_)__",
-            [[6, 22]],
+            "x \\_\\___ab__ cd) __)-_)__",
+            [
+                [6, 12],
+                [17, 25],
+            ],
         ],
         [
             "ranges that do not interact keep their own pairs",
@@ -9021,6 +9027,110 @@ describe("inner spans next to a touching sibling", () => {
             [19, 19],
             null,
             "Due **Friday** **~~Monday~~**",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            active,
+            expectedDocument,
+            expectedSelection,
+            activeAfter,
+            again,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(active);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
+                expectedSelection,
+            );
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(again);
+        },
+    );
+});
+
+describe("stray markers a new pair would pair with", () => {
+    type Range = [number, number];
+    type Span = Range | null;
+
+    it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
+        [
+            "Bold after a stray star before a later bold",
+            "*word](u)**~~é** _",
+            [3, 3],
+            "**",
+            null,
+            "\\***word**](u)**~~é** _",
+            [2, 10],
+            [2, 10],
+            "\\*word](u)**~~é** _",
+        ],
+        [
+            "italic after two stray stars before a later star",
+            "**word and 2*3",
+            [4, 4],
+            "*",
+            null,
+            "\\*\\**word* and 2*3",
+            [4, 10],
+            [4, 10],
+            "\\*\\*word and 2*3",
+        ],
+        [
+            "a configured __ after stray underscores before a later underscore",
+            "__def() )-_)",
+            [4, 4],
+            "__",
+            null,
+            "\\_\\___def__() )-_)",
+            [4, 11],
+            [4, 11],
+            "\\_\\_def() )-_)",
+        ],
+        [
+            "Bold after a stray star",
+            "*word",
+            [3, 3],
+            "**",
+            null,
+            "***word**",
+            [1, 9],
+            [1, 9],
+            "*word",
+        ],
+        [
+            "Bold after a stray star before a bold word",
+            "*word and **bold** text",
+            [3, 3],
+            "**",
+            null,
+            "***word** and **bold** text",
+            [1, 9],
+            [1, 9],
+            "*word and **bold** text",
+        ],
+        [
+            "a configured __ after a stray underscore before an intraword one",
+            "_draft and file_name here",
+            [3, 3],
+            "__",
+            null,
+            "___draft__ and file_name here",
+            [1, 10],
+            [1, 10],
+            "_draft and file_name here",
         ],
     ])(
         "must toggle %s",

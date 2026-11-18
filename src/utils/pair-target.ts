@@ -339,6 +339,7 @@ export const wrapTarget = (
                 // An empty code pair that would open a fence is no option (R4f).
                 if (wrap.unread) continue;
                 if (!wrapsRender(state, block, [wrap], characters, exact)[0]) continue;
+                if (!keepsStrays(state, tree, block, wrap, characters)) continue;
                 if (escapesKeep(state, tree, block, wrap, characters)) return wrap;
             }
         }
@@ -359,6 +360,7 @@ export const wrapTarget = (
             for (const shortest of styleOf(characters) === "code" ? [false, true] : [false]) {
                 const wrap = planWrap(state, tree, block, option, characters, escape, shortest);
                 if (wrap.unread || !wrapsRender(state, block, [wrap], characters)[0]) continue;
+                if (!keepsStrays(state, tree, block, wrap, characters)) continue;
                 if (escapesKeep(state, tree, block, wrap, characters)) return wrap;
             }
         }
@@ -371,6 +373,7 @@ export const wrapTarget = (
             if (!planWrap(state, tree, block, option, characters, escape).merged.length) continue;
             const wrap = planWrap(state, tree, block, option, characters, escape, false, true);
             if (wrap.unread || !wrapsRender(state, block, [wrap], characters)[0]) continue;
+            if (!keepsStrays(state, tree, block, wrap, characters)) continue;
             if (escapesKeep(state, tree, block, wrap, characters)) return wrap;
         }
     }
@@ -389,19 +392,20 @@ let previewParser: MarkdownParser | null = null;
 
 /**
  * A block's content as `wrapsRender` builds it (continuation lines' prefixes left out, a lazy
- * underline escaped, a no-break space before the first line) without the text in `cuts` and with a
- * backslash before each position in `escapes`, and the offsets in the text of the backslashes it
- * adds (`lazy`: the lazy underlines').
+ * underline escaped, a no-break space before the first line) with the text in `cuts` replaced by
+ * each one's `insert` (none: left out), an escape's backslash going after an insert at its place,
+ * and with a backslash before each position in `escapes`, and the offsets in the text of the
+ * backslashes it adds (`lazy`: the lazy underlines').
  */
 const escapedContent = (
     state: EditorState,
     block: Span,
     escapes: number[],
-    cuts: Span[],
+    cuts: (Span & { insert?: string })[],
 ): { text: string; added: number[]; lazy: number[] } => {
     const edits = [
-        ...cuts.map((cut) => ({ ...cut, insert: "" })),
-        ...[...new Set(escapes)].map((at) => ({ from: at, to: at, insert: "\\" })),
+        ...cuts.map(({ from, to, insert = "" }) => ({ from, to, insert, escape: false })),
+        ...[...new Set(escapes)].map((at) => ({ from: at, to: at, insert: "\\", escape: true })),
     ].sort((x, y) => x.from - y.from || x.to - y.to);
     const added: number[] = [];
     const lazy: number[] = [];
@@ -424,7 +428,7 @@ const escapedContent = (
         for (let edit = edits[next]; edit && edit.from <= end; edit = edits[++next]) {
             text += state.sliceDoc(position, Math.max(position, edit.from));
             position = Math.max(position, edit.to);
-            if (edit.insert) added.push(text.length);
+            if (edit.escape) added.push(text.length);
             text += edit.insert;
         }
         text += state.sliceDoc(position, end);
@@ -509,6 +513,40 @@ const escapesKeep = (
         const before = cached(state, tree, key, () => renderShape(plain, characters, preview));
         return renderShape(escaped, characters, preview) === before;
     });
+};
+
+/**
+ * Whether the runs of a new pair's marker character that touch it and that no span owns stay
+ * text with the pair in (rule 4, R3f): joined to the new marker, such a run may pair on with a
+ * later span's marker (`*word](u)**~~é**` + `**` gives `***word**](u)**~~é**`, whose bold then
+ * reads as italic, C9-10), and then a wrap that escapes it goes first (`\***word**`). Code
+ * picks its own run length (R3g), and configured marker text escapes such runs always (R3k).
+ */
+export const keepsStrays = (
+    state: EditorState,
+    tree: Tree,
+    block: Span,
+    wrap: Wrap,
+    characters: string,
+): boolean => {
+    if (wrap.from === wrap.to || !isMarkdownMarker(characters) || styleOf(characters) === "code") {
+        return true;
+    }
+    if (!state.facet(language)) return true;
+    const escaped = new Set(wrap.escapes);
+    const strays = literalsAround(state, tree, block, wrap, characters.charAt(0), false).filter(
+        (at) => !escaped.has(at),
+    );
+    if (!strays.length) return true;
+    const cuts = [
+        ...wrap.merged.flatMap(({ open, close }) => [open, close]),
+        { from: wrap.from, to: wrap.from, insert: wrap.marker },
+        { from: wrap.to, to: wrap.to, insert: wrap.marker },
+    ];
+    const shape = (escapes: number[]) =>
+        renderShape(escapedContent(state, block, escapes, cuts), characters, false);
+    const plain = shape(wrap.escapes);
+    return plain !== null && plain === shape([...wrap.escapes, ...strays]);
 };
 
 /** How many spans around a target the last option of `wrapTarget` tries. */

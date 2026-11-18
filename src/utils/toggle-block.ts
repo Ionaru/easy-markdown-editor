@@ -56,6 +56,7 @@ import {
 import {
     emptyCodePair,
     findTarget,
+    keepsStrays,
     opensFence,
     planWrap,
     type Wrap,
@@ -296,7 +297,8 @@ interface SoloWraps {
 
 /**
  * Plans each target's pair as a toggle of its range alone would: the plain wrap when it parses on
- * its own, else the wider one `wrapTarget` picks. A cache keeps each target to one plan.
+ * its own and leaves the stray markers touching it text (`keepsStrays`), else the wider or escaped
+ * one `wrapTarget` picks. A cache keeps each target to one plan.
  */
 const soloWraps = (state: EditorState, tree: Tree, characters: string): SoloWraps => {
     const wraps = new Map<string, Wrap>();
@@ -316,9 +318,10 @@ const soloWraps = (state: EditorState, tree: Tree, characters: string): SoloWrap
         let wrap = wraps.get(key);
         if (!wrap) {
             const plain = planWrap(state, tree, block, target, characters);
-            wrap = rendersAlone(block, plain)
-                ? plain
-                : wrapTarget(state, tree, block, target, characters);
+            wrap =
+                rendersAlone(block, plain) && keepsStrays(state, tree, block, plain, characters)
+                    ? plain
+                    : wrapTarget(state, tree, block, target, characters);
             wraps.set(key, wrap);
         }
         return wrap;
@@ -559,7 +562,10 @@ const planChanges = (
                     wraps[index] = planWrap(state, tree, block, targetOf(index), characters);
                 }
                 const plain = indexes.map((index) => wraps[index] as Wrap);
-                const holds = wrapsRender(state, block, plain, characters);
+                const holds = wrapsRender(state, block, plain, characters).map(
+                    (holds, at) =>
+                        holds && keepsStrays(state, tree, block, plain[at] as Wrap, characters),
+                );
                 checked = holds.every(Boolean);
                 indexes.forEach((index, at) => {
                     if (holds[at] || wraps[index]?.from === wraps[index]?.to) return;
