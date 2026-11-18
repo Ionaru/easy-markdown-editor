@@ -235,7 +235,11 @@ const widenToAtom = (state: EditorState, tree: Tree, block: Span, target: Span):
             if (node.to <= from || to <= node.from) return descend;
             let span: Span = node;
             if (node.name === "HTMLTag") {
-                elements ??= htmlElements(state, tree, block);
+                // Found once per block and tree: the span search widens up to 48 x 48 spans
+                // (C9-15).
+                elements ??= cached(state, tree, `html ${block.from}-${block.to}`, () =>
+                    htmlElements(state, tree, block),
+                );
                 span = elements.get(node.from) ?? node;
             }
             if (from <= span.from && span.to <= to) return descend;
@@ -514,11 +518,12 @@ const escapesKeep = (
     if (!wrap.escapes.length || !state.facet(language)) return true;
     // The pairs the new one merges are gone either way (R3d).
     const cuts = wrap.merged.flatMap(({ open, close }) => [open, close]);
-    const plain = escapedContent(state, block, [], cuts);
     const escaped = escapedContent(state, block, wrap.escapes, cuts);
     return [false, true].some((preview) => {
         const key = `shape ${preview} ${characters} ${block.from}-${block.to} ${JSON.stringify(cuts)}`;
-        const before = cached(state, tree, key, () => renderShape(plain, characters, preview));
+        const before = cached(state, tree, key, () =>
+            renderShape(escapedContent(state, block, [], cuts), characters, preview),
+        );
         // A shape that can't be read (an escape that escapes nothing) keeps nothing (C9-14).
         return before !== null && renderShape(escaped, characters, preview) === before;
     });

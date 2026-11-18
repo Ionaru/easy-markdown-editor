@@ -9373,3 +9373,85 @@ describe("code spans over a lazy underline", () => {
         },
     );
 });
+
+describe("HTML elements in a paragraph's span search", () => {
+    type Range = [number, number];
+    type Span = Range | null;
+
+    it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
+        [
+            "Strikethrough on a word before HTML elements",
+            "Some <b>bold</b> and <i>it</i> text with *stars",
+            [2, 2],
+            "~~",
+            null,
+            "~~Some~~ <b>bold</b> and <i>it</i> text with *stars",
+            [0, 8],
+            [0, 8],
+            "Some <b>bold</b> and <i>it</i> text with *stars",
+        ],
+        [
+            "Bold on a word between HTML elements",
+            "<b>a</b> word <span>x</span>",
+            [10, 10],
+            "**",
+            null,
+            "<b>a</b> **word** <span>x</span>",
+            [9, 17],
+            [9, 17],
+            "<b>a</b> word <span>x</span>",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            active,
+            expectedDocument,
+            expectedSelection,
+            activeAfter,
+            again,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(active);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
+                expectedSelection,
+            );
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(again);
+        },
+    );
+
+    it("must find the HTML elements once when it searches wider spans after 250 tags", () => {
+        expect.assertions(2);
+
+        const tags = Array.from({ length: 250 }, (_, index) => `<b>w${index}</b>`).join(" ");
+        const paragraph =
+            "<i>x</i>|``\n(<b> *~\\-`</b>] 😀||</b>bb**~~\\a)*<i>x</i>``*😀]~~```]** [)])bb[)`]&amp;a``😀</b>_bbbb(``bb\n~\na*&amp; 😀<i>x</i>]aa**``*)*)&amp;)][`<i>x</i>\n~~(😀bb``]_</b>&amp; [<i>x</i>| a ~~<b>[<b>||<i>x</i>|] (&amp;\\***</b>~~~```|-<b>\n~|(&amp;~~**`&amp; \\<i>x</i><b>**[**\\</b>\n\\\\-)bb)--</b>]***</b>a  -~~\n</b>**((`</b>~~</b>] [<b><i>x</i>-~``~~`~~)<i>x</i>😀</b>😀\n&amp;~~_`~~<b>\\\n<i>x</i>~)   `bb \n<b>_</b>&amp;😀&amp;😀**]<i>x</i><b>\\\\&amp;``bb~bb<i>x</i> ]~**<i>x</i><b>****<i>x</i>(_~~ </b><b> -<b>**|</b><i>x</i>-</b>_ &amp;_a]**]_~~_`bb**-_``-bba]&amp;<i>x</i>]bb[[<i>x</i>\n***<b>*a</b>\n</b>(])😀 **<i>x</i>]😀 `)[&amp; [**]😀<b>[bb```&amp;``))]_\\bba&amp;<b>~~a</b><i>x</i>";
+        const document = tags + "\n" + paragraph;
+        const cursor = tags.length + 1 + 330;
+        let best = Infinity;
+        let result = "";
+        for (let run = 0; run < 3; run++) {
+            const editor = getEditor(document, { anchor: cursor });
+            const start = performance.now();
+            toggleBlock(editor, "~~");
+            best = Math.min(best, performance.now() - start);
+            result = editor.state.doc.toString();
+        }
+
+        expect(best).toBeLessThan(300);
+        expect(result.length).toBe(document.length + 4);
+    });
+});
