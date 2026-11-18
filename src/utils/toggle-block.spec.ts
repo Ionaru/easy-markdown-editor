@@ -8221,3 +8221,152 @@ describe("partial trees read as far as their parse got", () => {
         },
     );
 });
+
+describe("waiting for a list item's text below its marker", () => {
+    const PARAS = "para text\n\n".repeat(400);
+
+    it.each<
+        [
+            string,
+            string,
+            [number, number],
+            string,
+            [number, number] | null,
+            number,
+            string,
+            string,
+            [number, number],
+            [number, number] | null,
+        ]
+    >([
+        [
+            "bold text below a bullet marker",
+            PARAS + "- \n  **word**\n",
+            [4402, 4402],
+            "**",
+            [4405, 4413],
+            4405,
+            "**word**",
+            "word",
+            [4402, 4402],
+            null,
+        ],
+        [
+            "plain text below a bullet marker",
+            PARAS + "- \n  word\n",
+            [4402, 4402],
+            "**",
+            null,
+            4405,
+            "word",
+            "**word**",
+            [4405, 4413],
+            [4405, 4413],
+        ],
+        [
+            "italic text below an ordered marker",
+            PARAS + "1. \n   *word*\n",
+            [4403, 4403],
+            "*",
+            [4407, 4413],
+            4407,
+            "*word*",
+            "word",
+            [4403, 4403],
+            null,
+        ],
+        [
+            "strikethrough text below a quoted bullet marker",
+            PARAS + "> - \n>   ~~word~~\n",
+            [4404, 4404],
+            "~~",
+            [4409, 4417],
+            4409,
+            "~~word~~",
+            "word",
+            [4404, 4404],
+            null,
+        ],
+        [
+            "bold text below an empty nested item",
+            PARAS + "-\n  -\n  **text**\n",
+            [4401, 4401],
+            "**",
+            [4408, 4416],
+            4408,
+            "**text**",
+            "text",
+            [4401, 4401],
+            null,
+        ],
+        [
+            "italic in a setext heading line (unchanged)",
+            PARAS + "a *b*\n===\n",
+            [4403, 4403],
+            "*",
+            [4402, 4405],
+            4402,
+            "*b*",
+            "b",
+            [4402, 4402],
+            null,
+        ],
+        [
+            "bold on the marker line of an item (unchanged)",
+            PARAS + "- **word**\n",
+            [4405, 4405],
+            "**",
+            [4402, 4410],
+            4402,
+            "**word**",
+            "word",
+            [4403, 4403],
+            null,
+        ],
+        [
+            "bold in the second item of a list (unchanged)",
+            PARAS + "- one\n- **two**\n",
+            [4410, 4410],
+            "**",
+            [4408, 4415],
+            4408,
+            "**two**",
+            "two",
+            [4408, 4408],
+            null,
+        ],
+    ])(
+        "must toggle %s and restore it",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            before,
+            at,
+            oldText,
+            newText,
+            afterRange,
+            activeAfter,
+        ) => {
+            expect.assertions(6);
+
+            const editor = getEditor(document, { anchor, head });
+            const read = checkBlock(editor, style);
+            expect(read === null ? null : [read.from, read.to]).toEqual(before);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(
+                document.slice(0, at) + newText + document.slice(at + oldText.length),
+            );
+            const range = editor.state.selection.main;
+            expect([range.anchor, range.head]).toEqual(afterRange);
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+            expect(editor.state.selection.ranges.length).toBe(1);
+        },
+    );
+});

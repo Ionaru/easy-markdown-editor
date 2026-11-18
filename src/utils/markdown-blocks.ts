@@ -677,15 +677,36 @@ const latestTree = (state: EditorState): Tree => {
     return tree;
 };
 
+/** A line of only block markers (quote marks, bare list markers) and whitespace: no text. */
+const MARKERS_ONLY = /^(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)]))*[ \t]*$/;
+
+/** How many lines of only markers `readEnd` looks past. */
+const READ_LINES = 16;
+
 /**
- * The editor's tree when its parse got past the ranges' lines. Otherwise (a large document that is
- * still being parsed) waits up to `wait` milliseconds for the parser, then parses a region around
- * each range (`regionTree`). The parses are kept for the document, so every cursor of a toggle and
- * every reading until the next change share them (R3n).
+ * Where a parse must have got to for its tree to read the line at a position as the whole
+ * document's does: the end of the next line, which may hold a list item's content under an empty
+ * marker line (C9-3) or a setext underline, and past lines of only markers or whitespace (an
+ * empty nested item: `-\n  -\n  text`) to the next line with text, up to `READ_LINES`.
+ */
+const readEnd = (state: EditorState, position: number): number => {
+    let line = state.doc.lineAt(position);
+    for (let count = 0; line.number < state.doc.lines && count < READ_LINES; count++) {
+        line = state.doc.line(line.number + 1);
+        if (!MARKERS_ONLY.test(line.text)) break;
+    }
+    return line.to;
+};
+
+/**
+ * The editor's tree when its parse got past the ranges (`readEnd`). Otherwise (a large document
+ * that is still being parsed) waits up to `wait` milliseconds for the parser, then parses a region
+ * around each range (`regionTree`). The parses are kept for the document, so every cursor of a
+ * toggle and every reading until the next change share them (R3n).
  */
 export const treeFor = (state: EditorState, ranges: readonly Span[], wait: number): Tree => {
     // Selection ranges are in order and don't overlap: the last one ends last.
-    const end = state.doc.lineAt(ranges.at(-1)?.to ?? 0).to;
+    const end = readEnd(state, ranges.at(-1)?.to ?? 0);
     const tree = latestTree(state);
     if (parsedLength(tree) >= end) return tree;
     if (ensureSyntaxTree(state, end, wait)) {
@@ -703,19 +724,19 @@ export const treeFor = (state: EditorState, ranges: readonly Span[], wait: numbe
  */
 export const readingTreeFor = (state: EditorState, range: Span): Tree | null => {
     const tree = latestTree(state);
-    if (parsedLength(tree) >= state.doc.lineAt(range.to).to) return tree;
+    if (parsedLength(tree) >= readEnd(state, range.to)) return tree;
     if (range.to - range.from > REGION_BACK + REGION_AHEAD) return null;
     return regionTree(state, tree, [range]);
 };
 
 /**
  * The tree the last reading or toggle read a position from (C9-8): the editor's newest tree where
- * its parse got past the position's line, else the region parses that reading or toggle used, when
- * one of them holds the position.
+ * its parse got past the position's line (and the lines after it that `readEnd` adds), else the
+ * region parses that reading or toggle used, when one of them holds the position.
  */
 export const treeAt = (state: EditorState, position: number): Tree => {
     const tree = latestTree(state);
-    if (parsedLength(tree) >= state.doc.lineAt(position).to) return tree;
+    if (parsedLength(tree) >= readEnd(state, position)) return tree;
     const kept = regions.get(state.doc);
     const held = kept?.used.some((region) => holds(region, { from: position, to: position }));
     return (held && kept?.tree) || tree;
