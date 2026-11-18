@@ -148,7 +148,7 @@ export const lineContentStart = (state: EditorState, block: Span, line: Line): n
     line.from <= block.from ? block.from : linePrefixEnd(state, line);
 
 /** Where a line's text starts after its quote markers and indentation (`quotePrefix`). */
-const linePrefixEnd = (state: EditorState, line: Line): number =>
+export const linePrefixEnd = (state: EditorState, line: Line): number =>
     line.from +
     quotePrefix(line.text, (mark) => {
         const node = treeAt(state, line.from + mark).resolveInner(line.from + mark, 1);

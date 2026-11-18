@@ -8824,3 +8824,129 @@ describe("tabs after a quote mark", () => {
         },
     );
 });
+
+describe("deep quote marks on continuation lines", () => {
+    type Range = [number, number];
+    type Span = Range | null;
+
+    it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
+        [
+            "a configured == closer after a deep >",
+            "Use ==this\n    >== that",
+            [7, 7],
+            "==",
+            [4, 18],
+            "Use this\n    > that",
+            [5, 5],
+            null,
+            "Use ==this==\n    > that",
+        ],
+        [
+            "a configured == closer after a deep > in a quote",
+            "> Use ==this\n>     >== that",
+            [9, 9],
+            "==",
+            [6, 22],
+            "> Use this\n>     > that",
+            [7, 7],
+            null,
+            "> Use ==this==\n>     > that",
+        ],
+        [
+            "a configured == closer after a deep > before another closer",
+            "Keep ==x\n    >== 5== here",
+            [6, 6],
+            "==",
+            [5, 16],
+            "Keep x\n    > 5== here",
+            [5, 5],
+            null,
+            "Keep ==x==\n    > 5== here",
+        ],
+        [
+            "Bold above a deep > that is no delimiter row",
+            "ab | y\n    >--- | ---",
+            [1, 1],
+            "**",
+            null,
+            "**ab** | y\n    >--- | ---",
+            [0, 6],
+            [0, 6],
+            "ab | y\n    >--- | ---",
+        ],
+        [
+            "Strikethrough's closer after a deep >",
+            "Use ~~this\n    >~~ that",
+            [7, 7],
+            "~~",
+            [4, 18],
+            "Use this\n    > that",
+            [5, 5],
+            null,
+            "Use ~~this~~\n    > that",
+        ],
+        [
+            "Bold in a table header",
+            "ab | y\n--- | ---",
+            [1, 1],
+            "**",
+            null,
+            "**ab** | y\n--- | ---",
+            [0, 6],
+            [0, 6],
+            "ab | y\n--- | ---",
+        ],
+        [
+            "a configured == closer on a quote's continuation line",
+            "> Use ==this\n> and== that",
+            [9, 9],
+            "==",
+            [6, 20],
+            "> Use this\n> and that",
+            [7, 7],
+            null,
+            "> Use ==this==\n> and that",
+        ],
+        [
+            "a configured == closer on a continuation line",
+            "Use ==this\nand== that",
+            [7, 7],
+            "==",
+            [4, 16],
+            "Use this\nand that",
+            [5, 5],
+            null,
+            "Use ==this==\nand that",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            active,
+            expectedDocument,
+            expectedSelection,
+            activeAfter,
+            again,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(active);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
+                expectedSelection,
+            );
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(again);
+        },
+    );
+});

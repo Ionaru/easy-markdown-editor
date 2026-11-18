@@ -16,6 +16,7 @@ import {
     isLazyUnderline,
     isWindowStart,
     lineContentStart,
+    linePrefixEnd,
     type Part,
     rowCells,
     trimPart,
@@ -1090,8 +1091,9 @@ const readsAfter = (text: string, span: SyntaxNode, from: number, to: number): b
 /** A table's delimiter row: dashes between pipes, at least one pipe. */
 const DELIMITER_ROW = /^(?=[^|]*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 
-/** A line's text without its quote markers and indentation. */
-const lineText = (line: Line): string => line.text.replace(/^(?:[ \t]*>)*[ \t]*/, "");
+/** A line's text without its quote markers and indentation (a deep `>` is text, C9-11). */
+const lineText = (state: EditorState, line: Line): string =>
+    state.sliceDoc(linePrefixEnd(state, line), line.to);
 
 /**
  * A line GFM reads as a table's delimiter row: dashes between pipes, under a line with as many
@@ -1099,9 +1101,9 @@ const lineText = (line: Line): string => line.text.replace(/^(?:[ \t]*>)*[ \t]*/
  * splits cells: `a \\| b` has two).
  */
 const isDelimiterRow = (state: EditorState, line: Line): boolean => {
-    const text = lineText(line);
+    const text = lineText(state, line);
     if (!DELIMITER_ROW.test(text) || line.number === 1) return false;
-    return rowCells(lineText(state.doc.line(line.number - 1))) === rowCells(text);
+    return rowCells(lineText(state, state.doc.line(line.number - 1))) === rowCells(text);
 };
 
 /** A block's content as `wrapsRender` parses it, without new pairs. */

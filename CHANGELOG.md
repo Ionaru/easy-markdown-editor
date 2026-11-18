@@ -71,6 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons turning a line into another block when removing a style at its start: Bold off on `**1. Introduction**` gave an ordered list, and Italic off on `*```js*` opened a code block that ran to the end of the document. The character that would start the block now gets a backslash, as in `1\. Introduction`.
 - Toolbar style buttons in an empty heading with closing hashes gluing the pair to them: Bold in `#  #` gave `#  ****#`, which reads as heading text, so the button stayed inactive and a second click escaped the stars. The pair now goes between the hashes, `# **** #`, and with a single space between them nothing is inserted.
 - Toolbar Strikethrough button opening a code block on a quote line indented with a tab after `>` and holding only a backslash: the inserted `~~~~` turned the rest of the quote into code. A tab after `>` now counts to the next tab stop, as in the preview, and nothing is inserted there.
+- Toolbar buttons for custom markers such as `==` missing a pair whose closer follows a `>` deep in a continuation line: in `Use ==this` above `    >== that`, the button showed inactive and a click added another pair that never read. Such a `>` is now text, as the preview reads it, and Bold above a line like `    >--- | ---` no longer takes it for a table row.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

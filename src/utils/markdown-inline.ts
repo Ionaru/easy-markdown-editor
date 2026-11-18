@@ -244,7 +244,7 @@ const QUOTE_STEP = /[ \t]*>/y;
  * The length of a continuation line's prefix: the quote markers and indentation that belong to
  * the blocks around its text. A `>` four or more columns past the line's start or the mark before
  * it (`quoteBase`) is text, unless `isMark` (given its index) says a quote's mark is there (a list
- * item's indentation comes before it): `x\n    >= 5` goes on with `>= 5` (C7-16).
+ * item's indentation comes before it): `x\n    >= 5` goes on with `>= 5` (C7-16, C9-11).
  */
 export const quotePrefix = (text: string, isMark: (index: number) => boolean): number => {
     let end = 0;
@@ -330,16 +330,21 @@ const scanTextPairs = (
     characters: string,
 ): [number, number][] => {
     const literal: Span[] = [];
+    const marks = new Set<number>();
     eachNodeIn(tree, scope.from, scope.to, (ref) => {
+        if (ref.name === "QuoteMark") marks.add(ref.from);
         if (!LITERAL_NODES.has(ref.name)) return true;
         literal.push({ from: ref.from - scope.from, to: ref.to - scope.from });
         return false;
     });
     // A continuation line's prefix (quote markers, indentation) is no inline text: blanked, the
-    // line's text follows whitespace, as in a parse of the content alone (`wrapsRender`).
-    const text = state
-        .sliceDoc(scope.from, scope.to)
-        .replace(/\n(?:[ \t]*>)*[ \t]*/g, (prefix) => "\n" + " ".repeat(prefix.length - 1));
+    // line's text follows whitespace, as in a parse of the content alone (`wrapsRender`). A deep
+    // `>` is text (`quotePrefix`, C9-11).
+    const text = state.sliceDoc(scope.from, scope.to).replace(/\n[ \t>]*/g, (head, at: number) => {
+        const start = scope.from + at + 1;
+        const length = quotePrefix(head.slice(1), (mark) => marks.has(start + mark));
+        return "\n" + " ".repeat(length) + head.slice(1 + length);
+    });
     return markerTextPairs(text, literal, characters).map(([open, close]) => [
         scope.from + open,
         scope.from + close,
