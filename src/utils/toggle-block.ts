@@ -154,10 +154,13 @@ interface Toggle {
 
 /**
  * Plans a toggle of the state's selection. With `whole`, a group of ranges whose results merge
- * into one selection range, where a range gets no pair (R4f) and another a new one, inserts
+ * into one selection range, where a range gets no pair (R4f) and another a new one, changes
  * nothing unless toggling the group's ranges alone gives a result that reads at every range and
- * a second toggle restores (R7d: the merged range reads by the group). The pairs of a range in it
- * whose parts all sit in pairs still come off, unless another range's new pair needs them (R3m).
+ * a second toggle restores (R7d: the merged range reads by the group). Such a group is dropped
+ * whole (R8e): its ranges get no new pair, keep their pairs and their selections. Dropping a
+ * group changes the other ranges' plans, which can merge other results, so the groups are checked
+ * again until none is dropped; a new group holding a dropped range is dropped too, since that
+ * range changes nothing and the check alone doesn't speak for it.
  */
 const planToggle = (state: EditorState, characters: string, whole: boolean): Toggle => {
     const { ranges } = state.selection;
@@ -178,8 +181,9 @@ const planToggle = (state: EditorState, characters: string, whole: boolean): Tog
             if (!more.length) {
                 const changes = state.changes(planned.specs);
                 const map = positionMap(changes);
+                // A dropped range keeps its selection, mapped (R8e).
                 const results = ranges.map((range, index) =>
-                    plannedRange(range, plans[index] ?? [], map),
+                    plannedRange(range, dropped.has(index) ? [] : (plans[index] ?? []), map),
                 );
                 const merged = steps.flatMap((step) =>
                     (step.add?.merged ?? []).flatMap(({ open, close }) => [open, close]),
@@ -189,27 +193,39 @@ const planToggle = (state: EditorState, characters: string, whole: boolean): Tog
             for (const key of more) kept.add(key);
         }
     };
-    let planned = plan(new Set());
-    if (whole && ranges.length > 1) {
-        const dropped = new Set<number>();
+    const dropped = new Set<number>();
+    let planned = plan(dropped);
+    // Groups that passed the check, by their ranges: the check reads the state alone, so it
+    // gives the same answer again.
+    const passed = new Set<string>();
+    while (whole && ranges.length > 1) {
+        // Each round drops at least one more range, so the rounds end.
+        let more = false;
         for (const group of mergedGroups(planned.results)) {
+            if (group.every((index) => dropped.has(index))) continue;
             const bare = group.some((index) =>
                 planned.plans[index]?.some((step) => !step.remove && !step.keep && !step.add),
             );
             const adds = group.some((index) => planned.plans[index]?.some((step) => step.add));
             if (!bare || !adds) continue;
-            const alone = state.update({
-                selection: EditorSelection.create(
-                    group.map((index) => ranges[index] as SelectionRange),
-                ),
-            }).state;
-            if (groupRoundTrips(alone, characters)) continue;
-            // A range whose parts all sit in pairs adds nothing; its pairs come off as alone.
-            for (const index of group) {
-                if (!reads[index]?.every((read) => read.pair)) dropped.add(index);
+            const key = group.join(",");
+            if (!group.some((index) => dropped.has(index))) {
+                if (passed.has(key)) continue;
+                const alone = state.update({
+                    selection: EditorSelection.create(
+                        group.map((index) => ranges[index] as SelectionRange),
+                    ),
+                }).state;
+                if (groupRoundTrips(alone, characters)) {
+                    passed.add(key);
+                    continue;
+                }
             }
+            for (const index of group) dropped.add(index);
+            more = true;
         }
-        if (dropped.size) planned = plan(dropped);
+        if (!more) break;
+        planned = plan(dropped);
     }
     const main = planned.plans[state.selection.mainIndex] ?? [];
     const first = main[0];
@@ -352,7 +368,8 @@ const wrapSpan = (wrap: Wrap): Span => ({
  * without one get a new pair and the others stay. A group holding a pair in `kept` (one whose
  * removal would break another range's new pair) keeps its pairs too. Code blocks give no parts,
  * so such a range is left alone. With many new pairs in a block, their targets stand in for the
- * pairs. A range in `dropped` gets no new pair (R7d), so it doesn't keep its group's pairs.
+ * pairs. A range in `dropped` changes nothing (R7d, R8e): it gets no new pair, so its targets join
+ * no group, and its group keeps its pairs.
  */
 const planRanges = (
     state: EditorState,
@@ -406,7 +423,7 @@ const planRanges = (
     };
     const spans = plans.flatMap((steps, index) =>
         steps.flatMap((step) => {
-            if (getsNothing(step)) return [];
+            if (getsNothing(step) || (dropped.has(index) && !step.remove)) return [];
             const block = step.part.block;
             const span = step.remove
                 ? { from: step.remove.open.from, to: step.remove.close.to }
@@ -426,12 +443,14 @@ const planRanges = (
             last = span;
         }
     }
-    // A group that adds, or holds a pair whose removal would break another range's new pair
-    // (R3m), keeps its pairs.
+    // A group that adds, holds a dropped range's pair, or holds a pair whose removal would break
+    // another range's new pair (R3m), keeps its pairs.
     const off = new Set(
         plans.flatMap((steps, index) =>
             steps.some((step) =>
-                step.remove ? kept.has(pairKey(step.remove)) : !dropped.has(index),
+                step.remove
+                    ? dropped.has(index) || kept.has(pairKey(step.remove))
+                    : !dropped.has(index),
             )
                 ? [root(index)]
                 : [],

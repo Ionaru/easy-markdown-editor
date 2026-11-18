@@ -77,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar buttons for custom markers such as `==` deleting characters in text with very long runs without spaces: the scan for pairs could stop inside `===` or after a backslash and read part of it as a marker, so a click removed it. Selecting a paragraph longer than 4000 characters now inserts no pair, since such a pair never reads as active.
 - Toolbar style buttons adding backslashes that changed the text once the style was removed, in a quote or list item whose code span runs over a lazy `===` line: Code on `a` ` ` left a different code span after a second click. The backslashes are now checked there too.
 - Toolbar style buttons slowing down in paragraphs with many HTML tags and stray markers: a click took about 0.7 s with 250 tags. It now takes about a sixth of that.
+- Toolbar style buttons with several selection ranges removing styles when the new pairs for a group of ranges were dropped: Strikethrough with two ranges over `~~x~~` and a code span removed the strikethrough on `x`, and a second click didn't restore it. Such a group now changes nothing.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

@@ -9455,3 +9455,149 @@ describe("HTML elements in a paragraph's span search", () => {
         expect(result.length).toBe(document.length + 4);
     });
 });
+
+describe("dropped groups of ranges", () => {
+    type Range = [number, number];
+    type Span = Range | null;
+
+    it.each<[string, string, Range[], string, Span, string, Range[], Span, string]>([
+        [
+            "Strikethrough off on two backwards selections after a lone backslash",
+            "\\\n\n~~x~~\n\n(`word`",
+            [
+                [11, 0],
+                [11, 17],
+            ],
+            "~~",
+            null,
+            "\\\n\n~~x~~\n\n(`word`",
+            [
+                [11, 0],
+                [11, 17],
+            ],
+            null,
+            "\\\n\n~~x~~\n\n(`word`",
+        ],
+        [
+            "italic on a selection, a cursor and a selection among underscores",
+            "`__\\__c__=_~__",
+            [
+                [0, 1],
+                [11, 11],
+                [12, 14],
+            ],
+            "_",
+            null,
+            "`__\\__c__=_~__",
+            [
+                [0, 1],
+                [11, 11],
+                [12, 14],
+            ],
+            null,
+            "`__\\__c__=_~__",
+        ],
+        [
+            "Bold on three cursors in star runs",
+            "y*)**y***y**",
+            [
+                [9, 9],
+                [10, 10],
+                [12, 12],
+            ],
+            "**",
+            [3, 8],
+            "y*)**y***y**",
+            [
+                [9, 9],
+                [10, 10],
+                [12, 12],
+            ],
+            [3, 8],
+            "y*)**y***y**",
+        ],
+        [
+            "code on two selections and a cursor whose re-plan merges a new group",
+            "*\\😀a*\n(~~``é_`(22**ab** ",
+            [
+                [5, 9],
+                [10, 16],
+                [24, 24],
+            ],
+            "`",
+            null,
+            "*\\😀a*\n(~~``é_`(22**ab** ",
+            [
+                [5, 9],
+                [10, 16],
+                [24, 24],
+            ],
+            null,
+            "*\\😀a*\n(~~``é_`(22**ab** ",
+        ],
+        [
+            "Bold on two cursors in separate words",
+            "one two",
+            [
+                [1, 1],
+                [5, 5],
+            ],
+            "**",
+            null,
+            "**one** **two**",
+            [
+                [0, 7],
+                [8, 15],
+            ],
+            [0, 7],
+            "one two",
+        ],
+        [
+            "Bold off on two cursors in bold words",
+            "**one** **two**",
+            [
+                [3, 3],
+                [11, 11],
+            ],
+            "**",
+            [0, 7],
+            "one two",
+            [
+                [1, 1],
+                [5, 5],
+            ],
+            null,
+            "**one** **two**",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            ranges,
+            style,
+            active,
+            expectedDocument,
+            expectedRanges,
+            activeAfter,
+            again,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getMultiEditor(document, ranges);
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(active);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual(
+                expectedRanges,
+            );
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(again);
+        },
+    );
+});
