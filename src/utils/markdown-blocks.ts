@@ -11,11 +11,14 @@ import { EditorState, type Line } from "@codemirror/state";
 
 import {
     charAt,
+    column,
     eachNodeIn,
     isMarkerCharacter,
     isSpace,
     type Span,
     type SyntaxNode,
+    quoteBase,
+    quotePrefix,
     type Tree,
 } from "./markdown-inline.js";
 
@@ -138,39 +141,22 @@ const inlineContent = (state: EditorState, node: SyntaxNode): Span | null => {
 
 /**
  * Where a block's content starts on one of its lines: on a continuation line, after the quote
- * markers and indentation that belong to the blocks around it. A `>` four or more columns in (past
- * the line's start or the marker before it and the space that marker takes) is text, unless the
- * tree shows a quote's mark there (a list item's indentation comes before it): `x\n    >= 5`
- * goes on with `>= 5`.
+ * markers and indentation that belong to the blocks around it (`quotePrefix`; a deep `>` is a
+ * quote's mark where the tree shows one).
  */
-export const lineContentStart = (state: EditorState, block: Span, line: Line): number => {
-    if (line.from <= block.from) return block.from;
-    const text = line.text;
-    let end = 0;
-    for (QUOTE_STEP.lastIndex = 0; QUOTE_STEP.exec(text); QUOTE_STEP.lastIndex = end) {
-        const mark = QUOTE_STEP.lastIndex - 1;
-        const indent = column(text, mark) - column(text, end) - (end > 0 && mark > end ? 1 : 0);
-        if (indent > 3) {
-            const node = treeAt(state, line.from + mark).resolveInner(line.from + mark, 1);
-            if (node.name !== "QuoteMark" || node.from !== line.from + mark) break;
-        }
-        end = mark + 1;
-    }
-    while (end < text.length && (text[end] === " " || text[end] === "\t")) end++;
-    return line.from + end;
-};
+export const lineContentStart = (state: EditorState, block: Span, line: Line): number =>
+    line.from <= block.from ? block.from : linePrefixEnd(state, line);
 
-/** Indentation and a `>` after it, from where the last match ended. */
-const QUOTE_STEP = /[ \t]*>/y;
+/** Where a line's text starts after its quote markers and indentation (`quotePrefix`). */
+const linePrefixEnd = (state: EditorState, line: Line): number =>
+    line.from +
+    quotePrefix(line.text, (mark) => {
+        const node = treeAt(state, line.from + mark).resolveInner(line.from + mark, 1);
+        return node.name === "QuoteMark" && node.from === line.from + mark;
+    });
 
-/** The column a position in a line's text sits at, tabs going on to the next multiple of four. */
-const column = (text: string, index: number): number => {
-    let width = 0;
-    for (let at = 0; at < index; at++) {
-        width = text[at] === "\t" ? width + 4 - (width % 4) : width + 1;
-    }
-    return width;
-};
+/** Where a line's text goes on from after the last quote mark in its prefix (`quoteBase`). */
+const prefixBase = (prefix: string): number => quoteBase(prefix, prefix.lastIndexOf(">") + 1);
 
 /**
  * Whether a continuation line's text, from `start`, sits four or more columns past where the text
@@ -178,7 +164,9 @@ const column = (text: string, index: number): number => {
  * a thematic break, a quote), the line is the block's text. That text stands in for the content
  * column of the blocks around the block (read from the line's start, so a long line's window
  * reads it too); it may sit up to three columns past that, and a line up to three columns further
- * in than it then counts as one that can start a block.
+ * in than it then counts as one that can start a block. Where both lines have the same quote
+ * marks, each line's text is measured from the column its last quote mark takes it to
+ * (`quoteBase`: a tab after `>` on one of them and a space on the other, C9-9).
  */
 export const indentedPast = (
     state: EditorState,
@@ -193,7 +181,10 @@ export const indentedPast = (
     // A block that starts further into a line with no markers (a long line's window in a lazy or
     // indented line) may go on from lines above, whose markers aren't known: no line counts.
     if (block.from > first.from + prefix.length && !/[^ \t]/.test(prefix)) return false;
-    return width >= column(prefix, prefix.length) + 4;
+    const own = /^[ \t>]*/.exec(state.sliceDoc(line.from, start))?.[0] ?? "";
+    const marks = (text: string) => text.split(">").length;
+    const shift = marks(own) === marks(prefix) ? prefixBase(own) - prefixBase(prefix) : 0;
+    return width >= column(prefix, prefix.length) + shift + 4;
 };
 
 /** The quote and list markers and indentation a block's first line starts with. */

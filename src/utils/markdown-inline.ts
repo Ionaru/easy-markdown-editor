@@ -216,6 +216,47 @@ export const eachNodeIn = (
     walk(tree.topNode);
 };
 
+/** The column a position in a line's text sits at, tabs going on to the next multiple of four. */
+export const column = (text: string, index: number): number => {
+    let width = 0;
+    for (let at = 0; at < index; at++) {
+        width = text[at] === "\t" ? width + 4 - (width % 4) : width + 1;
+    }
+    return width;
+};
+
+/**
+ * The column a line's text goes on from after a quote mark that ends at `end` (0: the line's
+ * start): past the mark and a space or tab after it, as Lezer reads a quote's continuation line,
+ * a tab taking its whole width to the next tab stop (`>\t  ~~~` opens a fence, C9-9).
+ */
+export const quoteBase = (text: string, end: number): number => {
+    if (end === 0) return 0;
+    const at = column(text, end);
+    if (text[end] === "\t") return at + 4 - (at % 4);
+    return text[end] === " " ? at + 1 : at;
+};
+
+/** Indentation and a `>` after it, from where the last match ended. */
+const QUOTE_STEP = /[ \t]*>/y;
+
+/**
+ * The length of a continuation line's prefix: the quote markers and indentation that belong to
+ * the blocks around its text. A `>` four or more columns past the line's start or the mark before
+ * it (`quoteBase`) is text, unless `isMark` (given its index) says a quote's mark is there (a list
+ * item's indentation comes before it): `x\n    >= 5` goes on with `>= 5` (C7-16).
+ */
+export const quotePrefix = (text: string, isMark: (index: number) => boolean): number => {
+    let end = 0;
+    for (QUOTE_STEP.lastIndex = 0; QUOTE_STEP.exec(text); QUOTE_STEP.lastIndex = end) {
+        const mark = QUOTE_STEP.lastIndex - 1;
+        if (column(text, mark) - quoteBase(text, end) > 3 && !isMark(mark)) break;
+        end = mark + 1;
+    }
+    while (end < text.length && (text[end] === " " || text[end] === "\t")) end++;
+    return end;
+};
+
 /** Results computed from a tree and its document, by key. */
 const treeCache = new WeakMap<Tree, WeakMap<EditorState["doc"], Map<string, unknown>>>();
 

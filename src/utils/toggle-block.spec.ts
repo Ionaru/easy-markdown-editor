@@ -8720,3 +8720,107 @@ describe("empty headings with a closing sequence", () => {
         },
     );
 });
+
+describe("tabs after a quote mark", () => {
+    type Range = [number, number];
+    type Span = Range | null;
+
+    it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
+        [
+            "Strikethrough before a backslash two spaces past a tab",
+            "> para\n>\t  \\",
+            [11, 11],
+            "~~",
+            null,
+            "> para\n>\t  \\",
+            [11, 11],
+            null,
+            "> para\n>\t  \\",
+        ],
+        [
+            "Strikethrough before a backslash three spaces past a tab",
+            "> para\n>\t   \\",
+            [12, 12],
+            "~~",
+            null,
+            "> para\n>\t   \\",
+            [12, 12],
+            null,
+            "> para\n>\t   \\",
+        ],
+        [
+            "code before a backslash two spaces past a tab",
+            "> para\n>\t  \\",
+            [11, 11],
+            "`",
+            null,
+            "> para\n>\t  ``\\",
+            [12, 12],
+            [11, 13],
+            "> para\n>\t  \\",
+        ],
+        [
+            "italic off on a continuation line after a tab",
+            "> para\n>\tmore *text*",
+            [17, 17],
+            "*",
+            [14, 20],
+            "> para\n>\tmore text",
+            [16, 16],
+            null,
+            "> para\n>\tmore *text*",
+        ],
+        [
+            "Strikethrough before a backslash three spaces past the quote mark",
+            "> para\n>   \\",
+            [11, 11],
+            "~~",
+            null,
+            "> para\n>   \\",
+            [11, 11],
+            null,
+            "> para\n>   \\",
+        ],
+        [
+            "Bold on a list item's continuation line after a tab",
+            "> - item\n>\t  more",
+            [16, 16],
+            "**",
+            null,
+            "> - item\n>\t  **more**",
+            [13, 21],
+            [13, 21],
+            "> - item\n>\t  more",
+        ],
+    ])(
+        "must toggle %s",
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            active,
+            expectedDocument,
+            expectedSelection,
+            activeAfter,
+            again,
+        ) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            const before = checkBlock(editor, style);
+            expect(before === null ? null : [before.from, before.to]).toEqual(active);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expectedDocument);
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
+                expectedSelection,
+            );
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(again);
+        },
+    );
+});
