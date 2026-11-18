@@ -8062,3 +8062,162 @@ describe("no-break space lines", () => {
         },
     );
 });
+
+describe("partial trees read as far as their parse got", () => {
+    const QUOTE = "> quote line text\n".repeat(300);
+    const LIST = "- list item text\n".repeat(300);
+    const PARAS = "para text\n\n".repeat(400);
+
+    it.each<
+        [
+            string,
+            string,
+            [number, number][],
+            string,
+            [number, number] | null,
+            number,
+            string,
+            string,
+            [number, number][],
+            [number, number] | null,
+        ]
+    >([
+        [
+            "italic in a heading on the last line of a long quote",
+            QUOTE + "> # *h* and *i*",
+            [[5413, 5413]],
+            "*",
+            [5412, 5415],
+            5412,
+            "*i*",
+            "i",
+            [[5412, 5412]],
+            null,
+        ],
+        [
+            "italic in a nested quote after a long quote",
+            QUOTE + ">> a *it* b",
+            [[5407, 5407]],
+            "*",
+            [5405, 5409],
+            5405,
+            "*it*",
+            "it",
+            [[5406, 5406]],
+            null,
+        ],
+        [
+            "bold in a list item inside a quote after a long first line",
+            "> " + "word ".repeat(700) + "\n> - **bold** item\n",
+            [[3511, 3511]],
+            "**",
+            [3507, 3515],
+            3507,
+            "**bold**",
+            "bold",
+            [[3509, 3509]],
+            null,
+        ],
+        [
+            "italic over a word and a quoted list line with two ranges",
+            PARAS + "main word\n\n1.  > first line\n    > second line\n",
+            [
+                [4405, 4405],
+                [4417, 4434],
+            ],
+            "*",
+            null,
+            4405,
+            "word\n\n1.  > first line",
+            "*word*\n\n1.  > *first line*",
+            [
+                [4405, 4411],
+                [4419, 4431],
+            ],
+            [4405, 4411],
+        ],
+        [
+            "plain text on the last line of a long quote",
+            QUOTE + "> just words",
+            [[5408, 5408]],
+            "*",
+            null,
+            5407,
+            "words",
+            "*words*",
+            [[5407, 5414]],
+            [5407, 5414],
+        ],
+        [
+            "bold on the last line of a long quote",
+            QUOTE + "> a **bold** b",
+            [[5408, 5408]],
+            "**",
+            [5404, 5412],
+            5404,
+            "**bold**",
+            "bold",
+            [[5406, 5406]],
+            null,
+        ],
+        [
+            "italic on the last item of a long list",
+            LIST + "- a *it* b",
+            [[5107, 5107]],
+            "*",
+            [5104, 5108],
+            5104,
+            "*it*",
+            "it",
+            [[5106, 5106]],
+            null,
+        ],
+        [
+            "plain text in a quoted list item after many paragraphs",
+            PARAS + "1.  > first line\n    > second line\n",
+            [[4425, 4425]],
+            "*",
+            null,
+            4423,
+            "second",
+            "*second*",
+            [[4423, 4431]],
+            [4423, 4431],
+        ],
+    ])(
+        "must toggle %s and restore it",
+        (
+            _name,
+            document,
+            ranges,
+            style,
+            before,
+            at,
+            oldText,
+            newText,
+            afterRanges,
+            activeAfter,
+        ) => {
+            expect.assertions(afterRanges.length + 5);
+
+            const editor = getMultiEditor(document, ranges);
+            const read = checkBlock(editor, style);
+            expect(read === null ? null : [read.from, read.to]).toEqual(before);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(
+                document.slice(0, at) + newText + document.slice(at + oldText.length),
+            );
+            const got = editor.state.selection.ranges.map((r) => [r.anchor, r.head]);
+            expect(got.length).toBe(afterRanges.length);
+            afterRanges.forEach((range, index) => {
+                expect(got[index]).toEqual(range);
+            });
+            const after = checkBlock(editor, style);
+            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(document);
+        },
+    );
+});

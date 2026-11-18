@@ -6,7 +6,7 @@
  */
 
 import { markdownLanguage } from "@codemirror/lang-markdown";
-import { ensureSyntaxTree, language, syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, language, syntaxTree, syntaxTreeAvailable } from "@codemirror/language";
 import { EditorState, type Line } from "@codemirror/state";
 
 import {
@@ -636,38 +636,86 @@ interface Parsed extends Region {
 const regions = new WeakMap<object, { parsed: Parsed[]; used: Parsed[]; tree: Tree | null }>();
 
 /**
- * The syntax tree when it reaches the ranges (a partial tree ends at a block boundary). Otherwise
- * (a large document that is still being parsed) waits up to `wait` milliseconds for the parser,
- * then parses a region around each range (`regionTree`). The parses are kept for the document, so
- * every cursor of a toggle and every reading until the next change share them (R3n).
+ * How far the parse that built a partial tree got, for the trees `latestTree` gives: CodeMirror's
+ * parse context knows it, the tree's length doesn't (a parse that stops inside a quote closes the
+ * quote at its full extent, so the tree runs on over lines it never parsed, C9-2). A tree that
+ * isn't here is complete, or a tree `regionTree` built.
+ */
+const parsedTo = new WeakMap<Tree, number>();
+
+/** How far a tree's parse got: see `parsedTo`. */
+export const parsedLength = (tree: Tree): number => parsedTo.get(tree) ?? tree.length;
+
+/**
+ * The newest tree the editor's parse has for a state, with how far it got (`parsedLength`). That
+ * may be ahead of the state's own field (`syntaxTree`): a toggle's wait for the parser
+ * (`ensureSyntaxTree`) moves the parse on without a new state, and so may an earlier call on the
+ * same state. Where the parse context shows nothing parsed from the document's start, the field's
+ * tree with nothing parsed.
+ */
+const latestTree = (state: EditorState): Tree => {
+    const field = syntaxTree(state);
+    // With a fragment from the start (`syntaxTreeAvailable` at 0), the context's tree comes back
+    // without any parse work (an empty viewport cuts no skipped range).
+    const tree = (syntaxTreeAvailable(state, 0) && ensureSyntaxTree(state, 0, 0)) || null;
+    if (!tree) {
+        if (field.length > 0) parsedTo.set(field, 0);
+        return field;
+    }
+    if (parsedTo.has(tree)) return tree;
+    let parsed = state.doc.length;
+    if (!syntaxTreeAvailable(state, parsed)) {
+        let low = 0;
+        while (parsed - low > 1) {
+            const middle = (low + parsed) >> 1;
+            if (syntaxTreeAvailable(state, middle)) low = middle;
+            else parsed = middle;
+        }
+        parsed = low;
+    }
+    parsedTo.set(tree, parsed);
+    return tree;
+};
+
+/**
+ * The editor's tree when its parse got past the ranges' lines. Otherwise (a large document that is
+ * still being parsed) waits up to `wait` milliseconds for the parser, then parses a region around
+ * each range (`regionTree`). The parses are kept for the document, so every cursor of a toggle and
+ * every reading until the next change share them (R3n).
  */
 export const treeFor = (state: EditorState, ranges: readonly Span[], wait: number): Tree => {
-    const tree = syntaxTree(state);
     // Selection ranges are in order and don't overlap: the last one ends last.
     const end = state.doc.lineAt(ranges.at(-1)?.to ?? 0).to;
-    if (tree.length >= end) return tree;
-    return ensureSyntaxTree(state, end, wait) ?? regionTree(state, tree, ranges);
+    const tree = latestTree(state);
+    if (parsedLength(tree) >= end) return tree;
+    if (ensureSyntaxTree(state, end, wait)) {
+        const done = latestTree(state);
+        if (parsedLength(done) >= end) return done;
+    }
+    return regionTree(state, latestTree(state), ranges);
 };
 
 /**
  * The tree for reading the pressed state, which runs on every update and so never waits for the
- * parser (R4a): the syntax tree, or a region parse, or null for a selection that reaches past the
- * parsed tree and is too large to parse at once (it reads inactive until the parser gets there).
+ * parser (R4a): the editor's tree, or a region parse, or null for a selection that reaches past
+ * the parsed tree and is too large to parse at once (it reads inactive until the parser gets
+ * there).
  */
 export const readingTreeFor = (state: EditorState, range: Span): Tree | null => {
-    const tree = syntaxTree(state);
-    if (tree.length >= state.doc.lineAt(range.to).to) return tree;
+    const tree = latestTree(state);
+    if (parsedLength(tree) >= state.doc.lineAt(range.to).to) return tree;
     if (range.to - range.from > REGION_BACK + REGION_AHEAD) return null;
     return regionTree(state, tree, [range]);
 };
 
 /**
- * The tree the last reading or toggle read a position from: the syntax tree where it reaches,
- * else the region parses that reading or toggle used, when one of them holds the position.
+ * The tree the last reading or toggle read a position from (C9-8): the editor's newest tree where
+ * its parse got past the position's line, else the region parses that reading or toggle used, when
+ * one of them holds the position.
  */
 export const treeAt = (state: EditorState, position: number): Tree => {
-    const tree = syntaxTree(state);
-    if (tree.length >= position) return tree;
+    const tree = latestTree(state);
+    if (parsedLength(tree) >= state.doc.lineAt(position).to) return tree;
     const kept = regions.get(state.doc);
     const held = kept?.used.some((region) => holds(region, { from: position, to: position }));
     return (held && kept?.tree) || tree;
@@ -896,7 +944,7 @@ const regionAround = (state: EditorState, tree: Tree, range: Span): Region => {
             found?.from === above.to + 1 &&
             /[^ \t>]/.test(lineHead(state, above)) &&
             /[^ \t>]/.test(lineHead(state, state.doc.lineAt(found.from))) &&
-            (tree.length <= found.from || (leafAt(tree, above.to)?.to ?? 0) > found.from);
+            (parsedLength(tree) <= found.from || (leafAt(tree, above.to)?.to ?? 0) > found.from);
         const long = above.length > REGION_BACK;
         if (!found || found.from < above.to || under) {
             const back = Math.max(0, above.from - REGION_BACK);
@@ -1059,7 +1107,7 @@ export const parseStart = (
         // the child that end above the line too, in the list items around those. (A partial tree
         // that stops above the line cuts the blocks around its end short: they may go on, but a
         // quote ends at a line within reach that lacks its `>`, `quoteEnd`.)
-        const covered = tree.length > line.from;
+        const covered = parsedLength(tree) > line.from;
         const between = Math.max(last.number + 1, state.doc.lineAt(reach).number);
         const ended = covered
             ? path.findIndex((block) => block.to < line.from)
@@ -1331,7 +1379,7 @@ const windowStart = (
     // Every reading of an update asks again (each style's): one parse of the context serves all.
     let known = windowStarts.get(state.doc);
     if (!known) windowStarts.set(state.doc, (known = new Map()));
-    const key = `${tree.length} ${at}`;
+    const key = `${parsedLength(tree)} ${at}`;
     if (!known.has(key)) known.set(key, contextOf(state, tree, line, at));
     return known.get(key) ?? null;
 };
@@ -1351,7 +1399,7 @@ const contextOf = (state: EditorState, tree: Tree, line: Line, at: number): Wind
     // Where the tree shows nothing before the line, the earliest unindented line in reach rather
     // than the line itself (a lazy line's list item may start above it).
     const found = parseStart(state, tree, line.from, reach, false);
-    const bare = !found || (found.from >= line.from && tree.length < line.from);
+    const bare = !found || (found.from >= line.from && parsedLength(tree) < line.from);
     const start = bare ? { from: unindentedLine(state, line.from, reach), carried: [] } : found;
     const prefixes = /^(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)])(?=[ \t]))*[ \t]*/;
     const head = prefixes.exec(lineHead(state, line))?.[0].length ?? 0;

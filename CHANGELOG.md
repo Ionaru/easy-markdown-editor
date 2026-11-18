@@ -65,6 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons not reading their own result after a selection across a line that ends in a backslash: Italic gave `x __\` and `_a_`, then showed Italic as inactive, and a second click added escapes. The selection now reads the pair before the backslash, and the second click removes both pairs.
 - Toolbar buttons for a custom `~` marker removing underscores next to the pair's closer: an italic `_~_` around the closer was removed with it. Only the custom pair comes off now.
 - Toolbar Code button on an empty line above a line holding a no-break space pairing with stray backticks below: the new pair turned the lines between into code, and a second click removed the stray backticks. The pair now takes a longer run that nothing below can close.
+- Toolbar style buttons misreading long quotes in large documents before the background parse reached the cursor: on the last line of a quote of a few hundred lines, Italic in `*i*` showed as inactive and a click added `**` after it instead of removing the italic. The buttons now trust the parsed text only as far as the editor's parse got.
 
 ## [3.0.0-beta.1] - 2026-08-09
 
