@@ -49,7 +49,64 @@ if (!textarea) throw new Error("No <textarea> found");
 const editor = new EasyMDE({ element: textarea });
 ```
 
-V3 has **no default export** and no CommonJS build: `require("easymde")` and `import EasyMDE from "easymde"` both stop working, use the named import instead. There is also no global `EasyMDE`, no minified UMD bundle, and no CDN. Font Awesome is bundled, so the runtime no longer fetches it from `maxcdn.bootstrapcdn.com`; the `autoDownloadFontAwesome` option is gone.
+V3 has **no default export** and no CommonJS build: `require("easymde")` and `import EasyMDE from "easymde"` both stop working, use the named import instead. There is also no global `EasyMDE`, and no minified UMD bundle. Font Awesome is bundled, so the runtime no longer fetches it from `maxcdn.bootstrapcdn.com`; the `autoDownloadFontAwesome` option is gone.
+
+### Without a bundler
+
+Because `import "easymde/style.css"` requires a bundler, sites using plain HTML or server templates can load the stylesheet with a `<link>` tag and import the ESM bundle (`dist/index.mjs`) in a `<script type="module">`. All runtime dependencies are inlined into `dist/index.mjs`, so no import map is required.
+
+**Self-hosted** (copy `dist/style.css` and `dist/index.mjs` from the installed package to your static assets):
+
+```html
+<link rel="stylesheet" href="/assets/easymde/style.css" />
+
+<textarea id="editor"></textarea>
+
+<script type="module">
+    import { EasyMDE } from "/assets/easymde/index.mjs";
+
+    const editor = new EasyMDE({ element: document.getElementById("editor") });
+</script>
+```
+
+**From an npm CDN** (e.g. unpkg or jsDelivr):
+
+```html
+<link rel="stylesheet" href="https://unpkg.com/easymde@beta/dist/style.css" />
+
+<textarea id="editor"></textarea>
+
+<script type="module">
+    import { EasyMDE } from "https://unpkg.com/easymde@beta/dist/index.mjs";
+
+    const editor = new EasyMDE({ element: document.getElementById("editor") });
+</script>
+```
+
+**Exposing a global for existing inline scripts:**
+
+If you have existing classic `<script>` code expecting `EasyMDE` on `window`, you can assign it from the module script:
+
+```html
+<script type="module">
+    import { EasyMDE } from "https://unpkg.com/easymde@beta/dist/index.mjs";
+
+    window.EasyMDE = EasyMDE;
+</script>
+```
+
+Note that `<script type="module">` scripts are always **deferred**—they execute after the HTML document is parsed, so an inline classic `<script>` earlier in the page will run before `window.EasyMDE` is set. Wait for `DOMContentLoaded` (or `load`), or move your initialization into a module script instead.
+
+**Using the `<easy-markdown-editor>` web component:**
+
+Importing `dist/index.mjs` automatically registers the `<easy-markdown-editor>` custom element, so you can drop it straight into your HTML without calling `new EasyMDE(...)`:
+
+```html
+<link rel="stylesheet" href="https://unpkg.com/easymde@beta/dist/style.css" />
+<script type="module" src="https://unpkg.com/easymde@beta/dist/index.mjs"></script>
+
+<easy-markdown-editor name="comment">**Initial** content</easy-markdown-editor>
+```
 
 ## Class API changes
 
