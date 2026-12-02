@@ -122,7 +122,15 @@ const findBlock = (state: EditorState, characters: string, minimal: boolean): Bl
     if (characters.length === 1) {
         const double = findBlock(state, characters.repeat(2), minimal);
         const triple = findBlock(state, characters.repeat(3), minimal);
-        if (double && !triple) return null;
+        // if (double && !triple) return null;
+       
+       
+        if ( double && !triple && double.from === candidate.from && double.to === candidate.to )
+ {
+    return null;
+}
+
+
     }
 
     return candidate;
