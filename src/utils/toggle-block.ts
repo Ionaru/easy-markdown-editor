@@ -128,6 +128,17 @@ const findBlock = (state: EditorState, characters: string, minimal: boolean): Bl
     return candidate;
 };
 
+/**
+ * Detects a marker that opens a span, as when the cursor sits right after it (`a **|x**`): no
+ * letter or digit before it, and text that is neither whitespace nor more of the marker after it.
+ */
+const isOpeningMarker = (state: EditorState, from: number, characters: string): boolean => {
+    const before = from > 0 ? state.sliceDoc(from - 1, from) : "";
+    const after = state.sliceDoc(from + characters.length, from + characters.length + 1);
+    if (isWordCharacter(before)) return false;
+    return after !== "" && !/\s/.test(after) && after !== characters[0];
+};
+
 const isBoundary = (char: string, minimal: boolean): boolean =>
     char === "\n" || char === "\t" || (minimal && char === " ");
 
@@ -149,6 +160,9 @@ const expandSelection = (
             break;
         }
         if (newText.length > characters.length && newText.startsWith(characters)) {
+            break;
+        }
+        if (newText === characters && isOpeningMarker(state, from, characters)) {
             break;
         }
         from--;

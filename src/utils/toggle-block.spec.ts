@@ -249,6 +249,49 @@ describe("checkBlock special cases", () => {
     );
 });
 
+describe.each(["*", "**", "`", "_", "__", "~~"])(
+    "cursor directly after an opening %s in mid-line text",
+    (character) => {
+        const document = `say ${character}hi${character} now`;
+        const anchor = 4 + character.length;
+
+        it("must detect an active block", () => {
+            expect.assertions(2);
+
+            const result = checkBlock(getEditor(document, { anchor }), character);
+            expect(result).toBeTruthy();
+            expect(result?.content).toBe("hi");
+        });
+
+        it("must toggle the block off", () => {
+            expect.assertions(1);
+
+            const editor = getEditor(document, { anchor });
+            toggleBlock(editor, character);
+            expect(editor.state.doc.toString()).toBe("say hi now");
+        });
+
+        it("must toggle a multi-word block off", () => {
+            expect.assertions(1);
+
+            const editor = getEditor(`a ${character}x y${character}`, {
+                anchor: 2 + character.length,
+            });
+            toggleBlock(editor, character);
+            expect(editor.state.doc.toString()).toBe("a x y");
+        });
+    },
+);
+
+describe("cursor directly after an opening marker of another style", () => {
+    it("must not detect italic inside bold", () => {
+        expect.assertions(1);
+
+        const result = checkBlock(getEditor("Some text **foo** more text", { anchor: 12 }), "*");
+        expect(result).toBeFalsy();
+    });
+});
+
 describe("toggleBlock", () => {
     it("must toggle a single word on with the selection at the start", () => {
         expect.assertions(1);
