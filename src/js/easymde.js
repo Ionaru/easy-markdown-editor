@@ -1080,13 +1080,12 @@ function togglePreview(editor) {
             toolbar.classList.add('active');
             toolbar_div.classList.add('disabled-for-preview');
         }
-    }
 
-    var preview_result = editor.options.previewRender(editor.value(), preview);
-    if (preview_result !== null) {
-        preview.innerHTML = preview_result;
+        var preview_result = editor.options.previewRender(editor.value(), preview);
+        if (preview_result !== null) {
+            preview.innerHTML = preview_result;
+        }
     }
-
 }
 
 function _replaceSelection(cm, active, startEnd, url) {

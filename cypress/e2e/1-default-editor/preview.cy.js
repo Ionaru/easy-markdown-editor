@@ -5,6 +5,19 @@ describe('Preview', () => {
         cy.visit(__dirname + '/index.html');
     });
 
+    it('does not render the preview when switching back to editing', () => {
+        cy.window().then((win) => {
+            cy.spy(win.easyMDE.options, 'previewRender').as('previewRender');
+        });
+
+        cy.previewOn();
+        cy.get('@previewRender').should('have.been.calledOnce');
+        cy.previewOff();
+        cy.get('@previewRender').should('have.been.calledOnce');
+        cy.previewOn();
+        cy.get('@previewRender').should('have.been.calledTwice');
+    });
+
     it('can show a preview of markdown text', () => {
         cy.get('.EasyMDEContainer').should('be.visible');
         cy.get('.EasyMDEContainer .editor-preview').should('not.be.visible');
