@@ -34,6 +34,7 @@ export class EasyMDE {
 
     #form?: HTMLFormElement;
     #handleFormSubmit?: () => void;
+    #handleFormReset?: (event: Event) => void;
 
     constructor(options: InputOptions) {
         this.#options = resolveOptions(options);
@@ -304,8 +305,19 @@ export class EasyMDE {
                 this.#element.value = this.value;
             };
             form.addEventListener("submit", handler);
+            // The form resets its controls after the reset event, so the textarea
+            // holds its default value only once the event is done.
+            const resetHandler = (event: Event): void => {
+                setTimeout(() => {
+                    if (event.defaultPrevented || !this.#codemirror) return;
+                    const value = this.#element.value;
+                    this.value = this.#options.trimInitialValue ? value.trim() : value;
+                });
+            };
+            form.addEventListener("reset", resetHandler);
             this.#form = form;
             this.#handleFormSubmit = handler;
+            this.#handleFormReset = resetHandler;
         }
 
         this.codemirror.focus();
@@ -434,10 +446,12 @@ export class EasyMDE {
         this.#sideBySideDebouncedRender = undefined;
         this.#fullscreenCleanup?.();
         this.#fullscreenCleanup = undefined;
-        if (this.#form && this.#handleFormSubmit) {
+        if (this.#form && this.#handleFormSubmit && this.#handleFormReset) {
             this.#form.removeEventListener("submit", this.#handleFormSubmit);
+            this.#form.removeEventListener("reset", this.#handleFormReset);
             this.#form = undefined;
             this.#handleFormSubmit = undefined;
+            this.#handleFormReset = undefined;
         }
         let plugin: IEasyMDEPlugin | undefined;
         while ((plugin = this.#plugins.pop())) {

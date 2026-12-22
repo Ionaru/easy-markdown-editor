@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { EasyMarkdownEditor } from "./web-component.js";
 
@@ -248,5 +248,27 @@ describe("<easy-markdown-editor>", () => {
 
         const data = new FormData(form);
         expect(data.get("comment")).toBe("hi");
+    });
+
+    it.each([
+        {
+            source: "the value attribute",
+            fill: (host: EasyMarkdownEditor) => host.setAttribute("value", "hi"),
+        },
+        {
+            source: "host text",
+            fill: (host: EasyMarkdownEditor) => host.append(document.createTextNode("hi")),
+        },
+    ])("goes back to the initial content from $source on form reset", async ({ fill }) => {
+        const form = document.createElement("form");
+        document.body.append(form);
+        const host = document.createElement(TAG) as EasyMarkdownEditor;
+        fill(host);
+        form.append(host);
+        host.value = "changed";
+
+        form.reset();
+
+        await vi.waitFor(() => expect(host.value).toBe("hi"));
     });
 });
