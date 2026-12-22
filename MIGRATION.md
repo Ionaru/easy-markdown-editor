@@ -73,7 +73,7 @@ V3 has **no default export** and no CommonJS build: `require("easymde")` and `im
 
 ## Options that carried over
 
-These keep the same name and meaning: `placeholder`, `forceSync`, `toolbar`, `hideIcons`, `showIcons`, `unorderedListStyle`, `promptURLs`, `promptTexts`, `previewRender`, `renderingConfig.markedOptions`, `renderingConfig.sanitizerFunction`, `syncSideBySidePreviewScroll`, `sideBySideFullscreen`, `onToggleFullScreen`.
+These keep the same name and meaning: `placeholder`, `forceSync`, `toolbar`, `hideIcons`, `showIcons`, `unorderedListStyle`, `promptURLs`, `promptTexts`, `previewRender`, `renderingConfig.markedOptions`, `renderingConfig.sanitizerFunction`, `syncSideBySidePreviewScroll`, `sideBySideFullscreen`, `onToggleFullScreen`, `nativeSpellcheck`.
 
 Notes:
 
@@ -83,7 +83,8 @@ Notes:
 - **`insertTexts`** changed in three ways: the `uploadedImage` entry is gone (no image upload); `table` and `horizontalRule` are now single strings holding the whole template rather than `[prefix, suffix]` pairs (`link` and `image` are still pairs); and the `#url#` placeholder is gone, because V3 splices the prompted URL in before the first `)` of the suffix. Write `["[", "](https://)"]`, not `["[", "](#url#)"]`.
 - **`previewRender`** must return a string. V2's "return `null` to keep the default HTML" is gone.
 - **`theme`** changed meaning: in V2 it was a CodeMirror theme name; in V3 it is a hook that sets `data-easymde-theme` for your own CSS variables (see [Theming](README.md#theming)).
-- **New in V3:** `orderedListDelimiter` (`"."` or `")"`), `trimInitialValue` and `toolbarGuideUrl`.
+- **`nativeSpellcheck`** still defaults to `true`. V2 needed `inputStyle: "contenteditable"` for it; V3 has no `inputStyle` and does not need one.
+- **New in V3:** `orderedListDelimiter` (`"."` or `")"`), `trimInitialValue`, `toolbarGuideUrl`, `autocorrect` and `autocapitalize` (both off by default, as in V2).
 
 ## Removed options
 
@@ -91,7 +92,7 @@ No equivalent in V3:
 
 - **Image upload (entire group):** `uploadImage`, `imageMaxSize`, `imageAccept`, `imageUploadFunction`, `imageUploadEndpoint`, `imagePathAbsolute`, `imageCSRFToken`, `imageCSRFName`, `imageCSRFHeader`, `imageInputName`, `imageTexts`, `errorMessages`, `errorCallback`, `previewImagesInEditor`, `imagesPreviewHandler`.
 - **Autosave:** `autosave` and all sub-options.
-- **Spell checking:** `spellChecker`, `nativeSpellcheck`, `inputStyle`.
+- **Spell checking:** `spellChecker`, `inputStyle`.
 - **Editor tuning:** `autofocus` (the editor always focuses on construct), `initialValue` (seed the `<textarea>` instead, but note V3 trims that value by default: pass `trimInitialValue: false` to keep leading/trailing whitespace), `autoRefresh`, `scrollbarStyle`, `styleSelectedText`, `direction` (RTL), `parsingConfig`, `overlayMode`.
 - **Toolbar tuning:** `toolbarTips`, `toolbarButtonClassPrefix`, `iconClassMap`.
 - **Preview:** `previewClass`, and the `renderingConfig` sub-options `codeSyntaxHighlighting`, `hljs` and `singleLineBreaks`.
@@ -142,7 +143,7 @@ See the [full shortcut map](README.md#keyboard-shortcuts).
 - **Preview is sanitized by default.** V3 runs DOMPurify over the preview HTML (including the output of a custom `previewRender`) unless you supply a pass-through `renderingConfig.sanitizerFunction`. V2 did not sanitize unless you configured it.
 - **The editor always autofocuses** on construct. There is no `autofocus` option.
 - **Line wrapping is always on** and cannot be disabled.
-- **No spell checking at all.** V2's `spellChecker` and `nativeSpellcheck` are both gone, and CodeMirror 6 sets `spellcheck="false"` on its content element, so the browser's native checker does not run inside the editor either. There is currently no option to re-enable it.
+- **No built-in spellchecker.** V2's `spellChecker` is gone. The browser's native spellcheck still runs inside the editor unless you set `nativeSpellcheck: false`.
 - **Single line breaks are no longer `<br>` by default.** V2 forced `breaks: true` unless you set `renderingConfig.singleLineBreaks: false`; V3 uses marked's default. Set `renderingConfig.markedOptions = { breaks: true }` to restore the V2 rendering.
 - **Preview HTML is no longer post-processed.** V2 rewrote anchors to `target="_blank"` and stripped list markers from checkbox items. V3 renders marked's output as-is, then sanitizes it.
 - **Theming is CSS-variable based** with an automatic `prefers-color-scheme` dark mode, instead of a CodeMirror theme name plus a separate stylesheet.

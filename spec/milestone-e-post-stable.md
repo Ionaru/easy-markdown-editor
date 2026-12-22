@@ -101,6 +101,8 @@ See `decisions.md` §5. The recommendation is to drop the V2 JS spellchecker and
 - `nativeSpellcheck: false` → set `spellcheck="false"`.
 - Document that the V3 JS spellchecker is removed and explain the native alternative.
 
+`nativeSpellcheck`, `autocorrect` and `autocapitalize` are implemented now (#644). `autocorrect` and `autocapitalize` default to `false`, matching V2.
+
 No custom spellcheck plugin is planned unless there is strong community demand.
 
 ---

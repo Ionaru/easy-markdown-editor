@@ -83,6 +83,9 @@ export interface InputOptions {
     minHeight?: string;
     maxHeight?: string;
     placeholder?: string;
+    nativeSpellcheck?: boolean;
+    autocorrect?: boolean;
+    autocapitalize?: boolean;
     forceSync?: boolean;
     promptURLs?: boolean;
     promptTexts?: PromptTexts;
@@ -104,6 +107,7 @@ export type Options = Omit<
     | "statusbar"
     | "blockStyles"
     | "trimInitialValue"
+    | "nativeSpellcheck"
     | "unorderedListStyle"
     | "orderedListDelimiter"
     | "insertTexts"
@@ -117,6 +121,7 @@ export type Options = Omit<
     statusbar: boolean;
     blockStyles: Required<BlockStyleOptions>;
     trimInitialValue: boolean;
+    nativeSpellcheck: boolean;
     unorderedListStyle: "*" | "-" | "+";
     orderedListDelimiter: "." | ")";
     insertTexts: Required<InsertTexts>;
@@ -132,6 +137,7 @@ export const resolveOptions = (input: InputOptions): Options => ({
     toolbar: input.toolbar ?? true,
     statusbar: input.statusbar ?? true,
     trimInitialValue: input.trimInitialValue ?? true,
+    nativeSpellcheck: input.nativeSpellcheck ?? true,
     unorderedListStyle: input.unorderedListStyle ?? "*",
     orderedListDelimiter: input.orderedListDelimiter ?? ".",
     toolbarGuideUrl: input.toolbarGuideUrl ?? "https://www.markdownguide.org/cheat-sheet/",

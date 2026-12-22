@@ -20,6 +20,7 @@ describe("resolveOptions", () => {
         expect(resolved.toolbar).toBe(true);
         expect(resolved.statusbar).toBe(true);
         expect(resolved.trimInitialValue).toBe(true);
+        expect(resolved.nativeSpellcheck).toBe(true);
         expect(resolved.blockStyles).toEqual(DEFAULT_BLOCK_STYLES);
     });
 
@@ -49,6 +50,14 @@ describe("resolveOptions", () => {
         const resolved = resolveOptions({ element, trimInitialValue: false });
 
         expect(resolved.trimInitialValue).toBe(false);
+    });
+
+    it("preserves an explicit nativeSpellcheck=false", () => {
+        const element = makeElement();
+
+        const resolved = resolveOptions({ element, nativeSpellcheck: false });
+
+        expect(resolved.nativeSpellcheck).toBe(false);
     });
 
     it("defaults syncSideBySidePreviewScroll to true and sideBySideFullscreen to false", () => {
