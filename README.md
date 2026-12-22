@@ -48,6 +48,7 @@ Every option is optional except `element`. Names and defaults below match the so
 | `placeholder`      | `string`              | `undefined` | Placeholder text shown while the editor is empty.                                                   |
 | `theme`            | `string`              | `undefined` | Applies a named theme by setting `data-easymde-theme` on the container. See [Theming](#theming).    |
 | `trimInitialValue` | `boolean`             | `true`      | Trim leading/trailing whitespace from the textarea value at construct time.                         |
+| `autofocus`        | `boolean`             | `false`     | Focus the editor on construct. Defaults to `true` when the textarea has the `autofocus` attribute.  |
 | `forceSync`        | `boolean`             | `undefined` | Mirror content to the textarea on every change. Off by default; sync otherwise runs on form submit. |
 
 ### Toolbar

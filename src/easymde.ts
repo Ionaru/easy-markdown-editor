@@ -308,7 +308,9 @@ export class EasyMDE {
             this.#handleFormSubmit = handler;
         }
 
-        this.codemirror.focus();
+        if (this.#options.autofocus ?? this.#element.autofocus) {
+            this.codemirror.focus();
+        }
     }
 
     togglePreview(): void {

@@ -96,6 +96,7 @@ export interface InputOptions {
     sideBySideFullscreen?: boolean;
     onToggleFullScreen?: (entering: boolean) => void;
     theme?: string;
+    autofocus?: boolean;
 }
 
 export type Options = Omit<

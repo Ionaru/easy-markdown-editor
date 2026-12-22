@@ -26,7 +26,7 @@ Depends on Milestones A–C.
 
 ### Focus management
 
-- When `construct()` runs, focus the editor (already done at `src/easymde.ts:155`).
+- When `construct()` runs, focus the editor only if the `autofocus` option is set (default `false`, or `true` when the textarea has the `autofocus` attribute), so creating an editor does not steal focus from the page.
 - When `togglePreview()` switches to preview, move focus to the preview pane.
 - When preview is dismissed, return focus to the editor.
 
