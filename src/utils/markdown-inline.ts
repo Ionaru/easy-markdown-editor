@@ -62,7 +62,7 @@ export const charAfter = (state: EditorState, position: number): string => {
 export const isMarkdownMarker = (characters: string): boolean => styleOf(characters) !== null;
 
 /**
- * The style a marker stands for. Its variants read as the same style (R3b): `*` and `_` are
+ * The style a marker stands for. Its variants read as the same style: `*` and `_` are
  * italic, `**` and `__` bold, any run of backticks code, and `~~` strikethrough.
  */
 export const styleOf = (marker: string): string | null => {
@@ -74,14 +74,14 @@ export const styleOf = (marker: string): string | null => {
 
 /**
  * The Markdown marker whose spans a configured marker the parser doesn't know reads as its own
- * style: strikethrough configured as `~` reads `~~` spans too (R4g).
+ * style: strikethrough configured as `~` reads `~~` spans too.
  */
 export const parsedVariant = (characters: string): string | null =>
     characters === "~" ? "~~" : null;
 
 /**
  * The style of each styled node. The preview renders a single-tilde span (Lezer's subscript) as
- * strikethrough (R2h); superscript isn't a toolbar style.
+ * strikethrough; superscript isn't a toolbar style.
  */
 export const NODE_STYLES: Record<string, string> = {
     Emphasis: "italic",
@@ -139,14 +139,14 @@ export const LITERAL_NODES = new Set([
 export const isEscapable = (char: string): boolean => /^[!-/:-@[-`{-~]$/.test(char);
 
 /**
- * Pairs of marker text in `text` the way GFM pairs `~~` (R3k), as offsets of each pair's two
+ * Pairs of marker text in `text` the way GFM pairs `~~`, as offsets of each pair's two
  * markers: marker text that overlaps a span of `literal` (code spans and other literal nodes)
  * doesn't count, nor does a run of the marker's character longer than the marker; a character
- * escaped with a backslash is text and ends a run (R3f: `==\===` pairs); an occurrence opens when
+ * escaped with a backslash is text and ends a run (`==\===` pairs); an occurrence opens when
  * it is left-flanking and closes when it is right-flanking, and a closer takes the nearest open
  * opener. With `cut`, the text starts inside its block, after openers it doesn't show: a
  * right-flanking occurrence with no opener open in the text may close one of those, so it opens
- * nothing, and only the pairs every number of such openers gives come back (C9-12: whether the
+ * nothing, and only the pairs every number of such openers gives come back (whether the
  * first `==` of `b==c==d` closes or opens depends on the text before it).
  */
 export const markerTextPairs = (
@@ -232,7 +232,7 @@ export const column = (text: string, index: number): number => {
 /**
  * The column a line's text goes on from after a quote mark that ends at `end` (0: the line's
  * start): past the mark and a space or tab after it, as Lezer reads a quote's continuation line,
- * a tab taking its whole width to the next tab stop (`>\t  ~~~` opens a fence, C9-9).
+ * a tab taking its whole width to the next tab stop (`>\t  ~~~` opens a fence).
  */
 export const quoteBase = (text: string, end: number): number => {
     if (end === 0) return 0;
@@ -248,7 +248,7 @@ const QUOTE_STEP = /[ \t]*>/y;
  * The length of a continuation line's prefix: the quote markers and indentation that belong to
  * the blocks around its text. A `>` four or more columns past the line's start or the mark before
  * it (`quoteBase`) is text, unless `isMark` (given its index) says a quote's mark is there (a list
- * item's indentation comes before it): `x\n    >= 5` goes on with `>= 5` (C7-16, C9-11).
+ * item's indentation comes before it): `x\n    >= 5` goes on with `>= 5`.
  */
 export const quotePrefix = (text: string, isMark: (index: number) => boolean): number => {
     let end = 0;
@@ -277,7 +277,7 @@ export const cached = <T>(state: EditorState, tree: Tree, key: string, compute: 
     return found.get(key) as T;
 };
 
-/** How far around a span the scan for pairs of marker text reaches, in characters (R4a, R7b). */
+/** How far around a span the scan for pairs of marker text reaches, in characters. */
 export const TEXT_PAIR_REACH = 4000;
 
 /** A scan's ends are moved out to multiples of this, so spans near each other share one scan. */
@@ -287,11 +287,11 @@ const TEXT_PAIR_STEP = 1000;
  * Pairs of marker text in a block (`markerTextPairs`) around a span, as document positions. The
  * scan covers the block within at least `TEXT_PAIR_REACH` of the span (`textPairScope`), so a long
  * paragraph costs no more on every update than a short one, as the parsed styles' readings
- * (R7b); a pair with a marker further away than that may not count. A scan that starts inside
+ * do; a pair with a marker further away than that may not count. A scan that starts inside
  * the block, or in a block read from inside its line (`opened`: a long line's window), keeps
  * only the pairs that the text before it can't change (`markerTextPairs`'s `cut`), and none
- * where it can't be bounded without splitting a run of the marker's characters or an escape
- * (R8c).
+ * where it can't be bounded without splitting a run of the marker's characters or an
+ * escape.
  */
 export const textPairs = (
     state: EditorState,
@@ -315,7 +315,7 @@ export const textPairs = (
  * `TEXT_PAIR_STEP` at least that far out. An end goes on outwards (within one step, else back
  * towards the span) to a point where it splits nothing a marker's reading depends on: no
  * character of the marker on either side of it (a run's length and flanking read as in the whole
- * block) and no backslash before it (C9-12: `\==` cut after the backslash would read a marker).
+ * block) and no backslash before it (`\==` cut after the backslash would read a marker).
  * A start on a continuation line's prefix moves to the line break before it, which the scan
  * blanks with it. Null where no such point lies outside the span.
  */
@@ -372,7 +372,7 @@ const scanTextPairs = (
     });
     // A continuation line's prefix (quote markers, indentation) is no inline text: blanked, the
     // line's text follows whitespace, as in a parse of the content alone (`wrapsRender`). A deep
-    // `>` is text (`quotePrefix`, C9-11).
+    // `>` is text (`quotePrefix`).
     const text = state.sliceDoc(scope.from, scope.to).replace(/\n[ \t>]*/g, (head, at: number) => {
         const start = scope.from + at + 1;
         const length = quotePrefix(head.slice(1), (mark) => marks.has(start + mark));

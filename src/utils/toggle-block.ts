@@ -140,10 +140,10 @@ const isBarePart = (
 
 /**
  * The selections toggles left active, by document, with the markers they toggled and a point in
- * the content of the main range's first pair (R9a): until the document or the selection changes,
+ * the content of the main range's first pair: until the document or the selection changes,
  * the main range reads as the toggle left it. The parser may never get to the end of a large
  * selection (CodeMirror parses up to 100000 characters past the viewport), and reading every part
- * of one costs more than R4a allows even where it has.
+ * of one costs too much for every update even where it has.
  */
 const made = new WeakMap<Text, { selection: EditorSelection; characters: string; at: number }>();
 
@@ -169,7 +169,7 @@ const madeStart = (state: EditorState, characters: string): Span | null => {
  */
 export const toggleBlock = (editor: EditorView, characters: string) => {
     const { changes, selection, active } = planToggle(editor.state, characters, true);
-    // Its own undo step, never joined with typing or another command just before it (R4b).
+    // Its own undo step, never joined with typing or another command just before it.
     editor.dispatch({ changes, selection, annotations: isolateHistory.of("full") });
     const { doc } = editor.state;
     if (active === null) made.delete(doc);
@@ -191,10 +191,10 @@ interface Toggle {
 
 /**
  * Plans a toggle of the state's selection. With `whole`, a group of ranges whose results merge
- * into one selection range, where a range gets no pair (R4f) and another a new one, changes
+ * into one selection range, where a range gets no pair and another a new one, changes
  * nothing unless toggling the group's ranges alone gives a result that reads at every range and
- * a second toggle restores (R7d: the merged range reads by the group). Such a group is dropped
- * whole (R8e): its ranges get no new pair, keep their pairs and their selections. Dropping a
+ * a second toggle restores (the merged range reads by the group). Such a group is dropped
+ * whole: its ranges get no new pair, keep their pairs and their selections. Dropping a
  * group changes the other ranges' plans, which can merge other results, so the groups are checked
  * again until none is dropped; a new group holding a dropped range is dropped too, since that
  * range changes nothing and the check alone doesn't speak for it.
@@ -205,7 +205,7 @@ const planToggle = (state: EditorState, characters: string, whole: boolean): Tog
     const reads = ranges.map((range) => readParts(state, tree, range, characters, true));
     const solo = soloWraps(state, tree, characters);
     const plan = (dropped: Set<number>) => {
-        // Pairs whose removal breaks a new pair stay, with their ranges' groups (R3m); each round
+        // Pairs whose removal breaks a new pair stay, with their ranges' groups; each round
         // keeps more pairs, so the rounds end.
         const kept = new Set<string>();
         for (;;) {
@@ -220,7 +220,7 @@ const planToggle = (state: EditorState, characters: string, whole: boolean): Tog
             if (!more.length) {
                 const changes = state.changes(planned.specs);
                 const map = positionMap(changes);
-                // A dropped range keeps its selection, mapped (R8e).
+                // A dropped range keeps its selection, mapped.
                 const results = ranges.map((range, index) =>
                     plannedRange(range, dropped.has(index) ? [] : (plans[index] ?? []), map),
                 );
@@ -310,7 +310,7 @@ const mergedGroups = (results: readonly SelectionRange[]): number[][] => {
 
 /**
  * Whether toggling a state's selection gives a result that reads at every range, and toggling
- * that again gives the document back, but for escapes and merged pairs (R7d).
+ * that again gives the document back, but for escapes and merged pairs.
  */
 const groupRoundTrips = (state: EditorState, characters: string): boolean => {
     const first = planToggle(state, characters, false);
@@ -322,8 +322,8 @@ const groupRoundTrips = (state: EditorState, characters: string): boolean => {
         return read.length > 0 && read.every((part) => part.pair);
     });
     if (!reads) return false;
-    // Back to the document, but for the backslashes the new pairs left (R3f, R7c) and the
-    // markers of the pairs they merged (R3d).
+    // Back to the document, but for the backslashes the new pairs left and the
+    // markers of the pairs they merged.
     const second = planToggle(toggled, characters, false);
     const merged = (from: number, to: number) => {
         for (let at = from; at < to; at++) {
@@ -346,7 +346,7 @@ const FINAL_CHECKS = 32;
 
 /** The new pairs a toggle's ranges would get on their own, each checked with one parse. */
 interface SoloWraps {
-    /** The pair a target gets when its range toggles alone (rule 7). */
+    /** The pair a target gets when its range toggles alone. */
     wrapOf: (block: Span, target: Span) => Wrap;
     /** Whether a pair parses with no other new pair in its block. */
     rendersAlone: (block: Span, wrap: Wrap) => boolean;
@@ -386,7 +386,7 @@ const soloWraps = (state: EditorState, tree: Tree, characters: string): SoloWrap
     return { wrapOf, rendersAlone };
 };
 
-/** The changes of a toggle, and the pairs whose removal breaks one of its new pairs (R3m). */
+/** The changes of a toggle, and the pairs whose removal breaks one of its new pairs. */
 interface Planned {
     specs: ChangeSpec[];
     breaking: string[];
@@ -402,12 +402,12 @@ const wrapSpan = (wrap: Wrap): Span => ({
 
 /**
  * Plans the ranges. Ranges whose changes on their own (the pair a range removes, or the new pair
- * it would get) overlap or touch in one block form a group (R2o, R3m), which toggles like the
+ * it would get) overlap or touch in one block form a group, which toggles like the
  * parts of one range: when every part sits in a pair, all of them come off; otherwise the parts
  * without one get a new pair and the others stay. A group holding a pair in `kept` (one whose
  * removal would break another range's new pair) keeps its pairs too. Code blocks give no parts,
  * so such a range is left alone. With many new pairs in a block, their targets stand in for the
- * pairs. A range in `dropped` changes nothing (R7d, R8e): it gets no new pair, so its targets join
+ * pairs. A range in `dropped` changes nothing: it gets no new pair, so its targets join
  * no group, and its group keeps its pairs.
  */
 const planRanges = (
@@ -440,7 +440,7 @@ const planRanges = (
         const key = step.part.block?.from ?? -1;
         if (!step.remove) addsIn.set(key, (addsIn.get(key) ?? 0) + 1);
     }
-    // A part that gets no pair (R4f) changes nothing, so it joins no group: it doesn't keep
+    // A part that gets no pair changes nothing, so it joins no group: it doesn't keep
     // another range's pair from coming off. With many new pairs in a block, only the targets
     // that touch a pair coming off are planned to find out.
     const removals = plans.flat().flatMap(({ part, remove }) => {
@@ -494,7 +494,7 @@ const planRanges = (
         }
     }
     // A group that adds, holds a dropped range's pair, or holds a pair whose removal would break
-    // another range's new pair (R3m), keeps its pairs.
+    // another range's new pair, keeps its pairs.
     const off = new Set(
         plans.flatMap((steps, index) =>
             steps.some((step) =>
@@ -517,11 +517,11 @@ const planRanges = (
 };
 
 /**
- * The target of a part's new pair (rule 6). Where the toolbar's empty pair would open a fence
+ * The target of a part's new pair. Where the toolbar's empty pair would open a fence
  * (before a lone backslash at a line's start: `~~~~\\ a`), which never reads, the pair goes where
  * the widening of a target that doesn't parse puts it instead, when one parses around the cursor
- * (R4f: no pair only when none can). So it does where a lone backslash token left the target
- * empty (R2l) and the empty pair there doesn't read.
+ * (no pair only when none can). So it does where a lone backslash token left the target
+ * empty and the empty pair there doesn't read.
  */
 const pairTarget = (
     state: EditorState,
@@ -563,9 +563,9 @@ const readParts = (
 /**
  * The changes of every step. Pairs that several ranges remove go once, and targets in one block
  * that overlap or touch get one pair around their union, so ranges never double the markers.
- * Each target gets the pair its range would get alone (rule 7); then each block is parsed once
+ * Each target gets the pair its range would get alone; then each block is parsed once
  * with every new pair in place, and a pair that holds alone but not next to another range's pair
- * joins that range's target (R3m). A joined target is widened like a selection's (rule 6), and
+ * joins that range's target. A joined target is widened like a selection's, and
  * the rounds go on until no pair joins. With many new pairs in a block, one parse with the plain
  * pairs in place stands in for the checks alone, and only the pairs that fail there widen. Also
  * returns the removed pairs that would break a new pair.
@@ -590,7 +590,7 @@ const planChanges = (
             steps: [step],
             target: step.target ?? findTarget(state, tree, step.part),
         }))
-        // No pair rather than one that never reads (R4f): an empty one, or one no wrap of the
+        // No pair rather than one that never reads: an empty one, or one no wrap of the
         // target lets parse. Dropped first, so they never join another range's target.
         .filter(({ steps: [step], target }) => {
             const block = step?.part.block ?? null;
@@ -683,7 +683,7 @@ const planChanges = (
                 const add = adds[index];
                 const other = near === undefined ? undefined : adds[near];
                 if (!add || !other) return;
-                // The union is a target like a selection's, so it takes in what it cuts (rule 6).
+                // The union is a target like a selection's, so it takes in what it cuts.
                 add.target = findTarget(state, tree, {
                     from: Math.min(add.target.from, wrap.from, other.target.from),
                     to: Math.max(add.target.to, wrap.to, other.target.to),
@@ -702,7 +702,7 @@ const planChanges = (
         }));
         const merged = joinTargets(spans);
         if (!joined && merged.length === spans.length) {
-            // A range's own target that no pair can wrap so that it parses stays as it is (R4f).
+            // A range's own target that no pair can wrap so that it parses stays as it is.
             for (const add of adds) {
                 const [step] = add.steps;
                 if (add.steps.length === 1 && step?.add?.unread) step.add = null;
@@ -713,7 +713,7 @@ const planChanges = (
         }
         if (!joined) {
             // Pairs that overlap get one pair around their union, taken as one selection's
-            // target (rule 6).
+            // target.
             const starts = new Set(spans.map(({ steps }) => steps[0]));
             adds = merged.map(({ steps, target }) => {
                 const block = steps[0]?.part.block;
@@ -731,7 +731,7 @@ const planChanges = (
     const remove = ({ from, to }: Span) => specs.set(`${from}-${to}`, { from, to });
     // The pairs removed, each with the text its removal deletes.
     const cuts = new Map<string, { span: Span; marks: Span[] }>();
-    // The markers removed from pairs with text, by block (R9b).
+    // The markers removed from pairs with text, by block.
     const removed: { mark: Span; block: Span }[] = [];
     for (const step of steps) {
         if (!step.remove || cuts.has(pairKey(step.remove))) continue;
@@ -774,7 +774,7 @@ const planChanges = (
             remove(pair.close);
         }
     }
-    // The escapes that keep the blocks as the removals leave them (R9b).
+    // The escapes that keep the blocks as the removals leave them.
     let keeping: number[] = [];
     if (removed.length) {
         const edits: Edit[] = [
@@ -800,11 +800,11 @@ const planChanges = (
 /**
  * The last check of a toggle's new pairs, block by block, when they don't all hold together: an
  * empty pair another pair breaks (two empty code pairs of one length pair with each other), or a
- * joined target that no pair can wrap so that it parses (R4f), which goes back to its parts' own
+ * joined target that no pair can wrap so that it parses, which goes back to its parts' own
  * targets. Left to right, each target then gets its pair (one around the union with the kept
  * pairs it would touch) when that pair holds with the pairs kept so far and breaks none of them;
  * the targets left out get another pass while one adds a pair, and none in the end. An empty
- * code pair takes a length the pairs kept so far don't use (R3g). A pair that doesn't fit goes in
+ * code pair takes a length the pairs kept so far don't use. A pair that doesn't fit goes in
  * when it fits with the markers of the pairs other ranges remove (`steps`) gone, as they will be.
  */
 const finalPairs = (
@@ -841,7 +841,7 @@ const finalPairs = (
             continue;
         }
         // Each candidate costs two parses of the block: past a limit, a joined target that no
-        // pair can wrap gets none (R4f) and the other pairs stay as they are.
+        // pair can wrap gets none and the other pairs stay as they are.
         if (group.length > FINAL_CHECKS) {
             for (const add of group) {
                 if (add.steps.length > 1 && wrapOf(add)?.unread) {
@@ -884,7 +884,7 @@ const finalPairs = (
                 gap(wrapSpan(other.wrap), wrapSpan(wrap)) === 0;
             const touching = kept.filter(touches);
             if (touching.length) {
-                // Pairs that would touch get one pair around their union (rule 12).
+                // Pairs that would touch get one pair around their union.
                 members = [entry, ...touching.flatMap((other) => other.entries)];
                 const spans = [wrap, ...members.map((member) => member.target)];
                 wrap = solo.wrapOf(
@@ -1001,9 +1001,9 @@ const holdTogether = (
 
 /**
  * For each new pair that holds without the removals but not with them (a backtick a removed code
- * span leaves closes new code, or a line that the escapes keeping the blocks join to it, R9b:
+ * span leaves closes new code, or a line that the escapes keeping the blocks join to it:
  * `` ` `` above a line that would otherwise start a list item), the removed pair nearest it.
- * Ranges whose changes interact form one group (R3m), so those pairs stay. An empty pair outside
+ * Ranges whose changes interact form one group, so those pairs stay. An empty pair outside
  * any block is read with the paragraph its line joins (`` `a`` b` `` above a blank line: without
  * its marks, the freed ```` `` ```` closes the new pair into code).
  */
@@ -1057,17 +1057,17 @@ const breaking = (
 };
 
 /**
- * Whether the toolbar's empty pair at a point reads as one (R4f). New star or underscore markers
+ * Whether the toolbar's empty pair at a point reads as one. New star or underscore markers
  * that join a mirrored run of their character must leave a group of at most three, and tildes one
  * of two: a cursor in the middle of `********` gets no italic pair, since 5 + 5 stars never read.
  * Stars after a bare bullet's star must not make the line a thematic break (`*` + `**` gives
- * `*****`), which reads as one (R3i), nor may the markers make one with the line's own run of
+ * `*****`), which reads as one, nor may the markers make one with the line's own run of
  * their character, spaces between (`** ` + `*` gives `** **`): only a line that holds nothing but
- * block markers and the pair reads as the pair (R3h). Configured marker text must not touch its
- * own characters, which would make a longer run, literal text (R3k: `=` + `==` gives `=====`).
+ * block markers and the pair reads as the pair. Configured marker text must not touch its
+ * own characters, which would make a longer run, literal text (`=` + `==` gives `=====`).
  * Nor may the new markers pair with a stray run elsewhere in the block into a span with text,
- * whose marker the cursor then sits in (R2d: `__f`=|=` + `_` gives `__f`=__=`, bold), or land in
- * a code span, as an empty pair on a blank line can (R2c) and configured marker text in a run of
+ * whose marker the cursor then sits in (`__f`=|=` + `_` gives `__f`=__=`, bold), or land in
+ * a code span, as an empty pair on a blank line can and configured marker text in a run of
  * backticks can (`` `|` `` + `==`). `marker` is the pair's marker: the configured one, or for
  * code the run `planWrap` picks.
  */
@@ -1083,9 +1083,9 @@ const emptyPairReads = (
         const own = (char: string) => char !== "" && marker.includes(char);
         if (own(charBefore(state, at)) || own(charAfter(state, at))) return false;
         // Configured `~`'s pair is a `~~` run, which can close a strikethrough with a stray `~~`
-        // (R4g reads that span instead, R2d).
+        // (a configured `~` reads that span instead).
         if (parsedVariant(marker) && block && joinsSpan(state, block, at, 0, marker)) return false;
-        // Splitting a run of backticks makes code around the pair (`` `==|==` ``, R2e).
+        // Splitting a run of backticks makes code around the pair (`` `==|==` ``).
         const splits = charAt(state, at - 1) === "`" && charAt(state, at) === "`";
         return !splits || !joinsCode(state, at, marker);
     }
@@ -1107,7 +1107,7 @@ const emptyPairReads = (
 
 /**
  * Whether an empty pair at a point makes its line a thematic break of stars or underscores in the
- * block (R3i): after the block markers on the block's first line. On a continuation line its text
+ * block: after the block markers on the block's first line. On a continuation line its text
  * on its own (a list marker there is text, `a\n2. ** **`), when not indented past the block's
  * (`indentedPast`).
  */
@@ -1129,7 +1129,7 @@ const RULE_LINE =
 
 /**
  * Whether an empty pair at a point, in the middle of a mirrored run of its character `run` long
- * on each side, parses as a marker of a span with text around the point (R2d). Only the block
+ * on each side, parses as a marker of a span with text around the point. Only the block
  * within `PARTNER_REACH` of the point is parsed, and only when it holds the character outside
  * that run, which the new markers could pair with.
  */
@@ -1170,8 +1170,8 @@ const OUTSIDE_CODE_TRIES = 4;
 /**
  * The marker of the toolbar's empty pair at a point outside any block's content (a blank line, a
  * blank quote line, a bare list marker): the configured one, or for code the shortest run that
- * reads there (R3g), since the line may join a paragraph next to it whose runs the pair could
- * close (`a ``b` above a blank line gets ```` ```` ````, R3o). Null when none of a few does.
+ * reads there, since the line may join a paragraph next to it whose runs the pair could
+ * close (`a ``b` above a blank line gets ```` ```` ````). Null when none of a few does.
  */
 const outsideMarker = (
     state: EditorState,
@@ -1193,11 +1193,11 @@ const outsideMarker = (
 
 /**
  * Whether the toolbar's empty pair at a point outside any block's content reads there once it is
- * in place. The line may join a paragraph next to it (R2c: a blank line, or a blank quote line
+ * in place. The line may join a paragraph next to it (a blank line, or a blank quote line
  * under a list item, takes text as a lazy continuation), where the pair could land in a code span
- * or pair with a stray run into a span with text whose marker the cursor sits in (R2d), or go on
- * an indented code block above (rule 10). Joining an HTML block above, or making an indented line
- * code, is the toolbar's empty pair still (R3h). The blocks around the line are parsed with the
+ * or pair with a stray run into a span with text whose marker the cursor sits in, or go on
+ * an indented code block above. Joining an HTML block above, or making an indented line
+ * code, is the toolbar's empty pair still. The blocks around the line are parsed with the
  * pair in place, within `PARTNER_REACH` of it, and with `edits` (other ranges' changes).
  */
 const readsOutside = (
@@ -1209,7 +1209,7 @@ const readsOutside = (
 ): boolean => {
     const line = state.doc.lineAt(at);
     // From where the tree shows a parse reads the line as the document does (the block above it,
-    // or past a fence that starts further back, R7a), else from `PARTNER_REACH` above it, down to
+    // or past a fence that starts further back), else from `PARTNER_REACH` above it, down to
     // the next blank line: the lines below may all join the paragraph (empty list items under it
     // are lazy text).
     const reach = Math.max(0, line.from - PARTNER_REACH);
@@ -1271,7 +1271,7 @@ const wrapEdits = (wrap: Wrap): Edit[] => {
 /**
  * Drops the empty pairs outside any block (a blank line's) that don't read once the other ranges'
  * new pairs are in: the line joins the paragraph next to it, where the pair can land in a code
- * span a new pair makes of stray backticks (R3m, R4f). Empty pairs in a block don't count here:
+ * span a new pair makes of stray backticks. Empty pairs in a block don't count here:
  * two empty pairs around plain text pair with each other, as the toolbar always left them.
  */
 const outsidePairs = (state: EditorState, tree: Tree, adds: { steps: Step[] }[]) => {
@@ -1292,8 +1292,8 @@ const outsidePairs = (state: EditorState, tree: Tree, adds: { steps: Step[] }[])
 
 /**
  * Whether an empty pair ends up inside a code span of its paragraph (the lines around it up to a
- * blank line), where it never reads (R2e): on a blank line it joins the paragraphs around it
- * into one (R2c, `` `\n**\n` ``).
+ * blank line), where it never reads: on a blank line it joins the paragraphs around it
+ * into one (`` `\n**\n` ``).
  */
 const joinsCode = (state: EditorState, at: number, marker: string): boolean => {
     const line = state.doc.lineAt(at);
@@ -1337,19 +1337,19 @@ const gap = (a: Span | undefined, b: Span): number =>
     a ? Math.max(0, a.from - b.to, b.from - a.to) : Number.MAX_SAFE_INTEGER;
 
 /**
- * Whether a pair's content is the toolbar's empty pairs, nested (rule 5: `~~**|**~~` in `*`):
+ * Whether a pair's content is the toolbar's empty pairs, nested (`~~**|**~~` in `*`):
  * nothing, or marker text mirrored around its middle. Removing a layer of them gives back what
- * the toolbar had, whatever block it forms for now (R3h), so it takes no escape (R9b).
+ * the toolbar had, whatever block it forms for now, so it takes no escape.
  */
 const emptyLayers = (content: string, characters: string): boolean =>
     content.length % 2 === 0 &&
     Array.from(content).every((char) => isMarkerCharacter(char) || characters.includes(char)) &&
     Array.from(content).reverse().join("") === content;
 
-/** Characters that may start block syntax a removal uncovers (R9b), before a cheaper look. */
+/** Characters that may start block syntax a removal uncovers, before a cheaper look. */
 const BLOCK_START = /^[-+*>#<=_|:~`[\d]/;
 
-/** Nodes of the block structure, which a removal leaves as it is (R9b). */
+/** Nodes of the block structure, which a removal leaves as it is. */
 const BLOCK_NODES =
     /^(?:Document|Blockquote|BulletList|OrderedList|ListItem|Paragraph|Task|ATXHeading\d|SetextHeading\d|FencedCode|CodeBlock|HTMLBlock|CommentBlock|ProcessingInstructionBlock|LinkReference|HorizontalRule|Table|TableHeader|TableRow|TableCell)$/;
 
@@ -1367,11 +1367,11 @@ const blocksAt = (text: string, parsed: Tree, offset: number): string => {
 };
 
 /**
- * Escapes that keep a toggle's removals from changing the blocks (R9b). Where a line's text, with
+ * Escapes that keep a toggle's removals from changing the blocks. Where a line's text, with
  * a removed marker gone from its start (or from its end, or between), would start or become block
  * syntax it wasn't (a list item, an ATX heading, a quote, a fence, an HTML block, a setext
  * underline, a thematic break, a table's delimiter row, a link definition), the character that
- * starts it gets a backslash, as R3f does for new pairs (C9-4: `**1. Introduction**` gives
+ * starts it gets a backslash, as next to new pairs (`**1. Introduction**` gives
  * `1\. Introduction`; an ordered list's `.` or `)`). Where escaping that one character leaves the
  * rest of its run to read otherwise than the run made literal (`` \``` `` pairing with a later
  * ```` `` ````), every character of the run gets one. The line is read in a parse of the document
@@ -1493,7 +1493,7 @@ const blockEscapes = (
 
 /**
  * The text a pair's removal deletes: its markers, and for code the space inside each marker that
- * a backtick at the code's edge needs (R3g).
+ * a backtick at the code's edge needs.
  */
 const removalSpans = (state: EditorState, pair: Pair): [Span, Span] => {
     const content = state.sliceDoc(pair.open.to, pair.close.from);
@@ -1512,7 +1512,7 @@ const removalSpans = (state: EditorState, pair: Pair): [Span, Span] => {
 /**
  * The same-style pairs right inside a pair being removed whose markers would then touch the
  * markers of an outer pair of that style: they go too, since the outer pair already styles their
- * text (R3c). That is when the touching runs would re-pair (`*~~*a*~~*` minus the strikethrough
+ * text. That is when the touching runs would re-pair (`*~~*a*~~*` minus the strikethrough
  * reads as bold), or when both of a pair's markers touch the outer pair's (`**~~**a**~~**` would
  * become `****a****`). A pair touching on one side only and nesting as before stays, as it was
  * there before a toggle wrapped it (`**a* b*`).
@@ -1699,11 +1699,11 @@ const positionMap = (changes: ChangeSet): PositionMap => {
 
 /**
  * The range a toggled selection range becomes: from its first part's result to its last's, in
- * the range's direction (R4c).
+ * the range's direction.
  */
 const plannedRange = (range: SelectionRange, steps: Step[], map: PositionMap): SelectionRange => {
-    // Toggling off keeps a cursor where it was and a selection over the same text (R3a), and so
-    // does a part that gets no pair (R4f).
+    // Toggling off keeps a cursor where it was and a selection over the same text, and so
+    // does a part that gets no pair.
     if (steps.every((step) => step.remove || (!step.add && !step.keep))) {
         return range.empty
             ? EditorSelection.cursor(map(range.head, -1))
@@ -1727,7 +1727,7 @@ const stepResult = (step: Step, map: PositionMap): Span => {
         return { from: cursor, to: cursor };
     }
     if (add) {
-        // Up to the closing marker: an escape inserted after it stays outside (R3f).
+        // Up to the closing marker: an escape inserted after it stays outside.
         const close = add.marker.length + (add.pad ? 1 : 0);
         return { from: map(add.from, -1), to: map(add.to, -1) + close };
     }
@@ -1735,7 +1735,7 @@ const stepResult = (step: Step, map: PositionMap): Span => {
 };
 
 const findPair = (state: EditorState, tree: Tree, part: Part, characters: string): Pair | null => {
-    // A lone backslash takes the toolbar's empty pair before it (R2l, R4f), and a selection that
+    // A lone backslash takes the toolbar's empty pair before it, and a selection that
     // goes on from the pair's middle over its closer and the backslash (as a toggle across blocks
     // leaves it) reads that pair, as its cursor does.
     const short = part.to - part.from <= 16 && charBefore(state, part.to) === "\\";
@@ -1747,7 +1747,7 @@ const findPair = (state: EditorState, tree: Tree, part: Part, characters: string
     }
     if (isMarkdownMarker(characters)) return findSyntaxPair(state, tree, part, characters);
     const text = findTextPair(state, tree, part, characters);
-    // Strikethrough configured as `~` also reads `~~` spans (R4g); the innermost pair wins.
+    // Strikethrough configured as `~` also reads `~~` spans; the innermost pair wins.
     const variant = parsedVariant(characters);
     const parsed = variant ? findSyntaxPair(state, tree, part, variant, true) : null;
     if (!text || !parsed) return text ?? parsed;
@@ -1773,8 +1773,8 @@ const findEmptyPair = (
     // not inside a code span or other literal text.
     if (!isMarkdownMarker(characters)) {
         if (inLiteral(tree, cursor)) return null;
-        // R2d: in a marker of a parsed span with text (`~~a\n~|~` closes a strikethrough, which
-        // configured `~` reads as its own, R4g), that span reads instead.
+        // In a marker of a parsed span with text (`~~a\n~|~` closes a strikethrough, which
+        // configured `~` reads as its own), that span reads instead.
         if (markerAround(state, tree, cursor)) return null;
         return findEmptyTextPair(state, cursor, characters);
     }
@@ -1792,7 +1792,7 @@ const findEmptyPair = (
     const outsideBefore = charAt(state, cursor - size - 1);
     const outsideAfter = charAt(state, cursor + size);
     if (isMarkerCharacter(outsideAfter)) return null;
-    // Only a bare bullet's star may touch the run (`* a\n*****`, R4e).
+    // Only a bare bullet's star may touch the run (`* a\n*****`).
     if (isMarkerCharacter(outsideBefore) && !atContentEdge(state, cursor - size, -1)) return null;
     if (!isMirrored(charBefore(state, cursor - size), charAfter(state, cursor + size))) {
         if (!atContentEdge(state, cursor - size, -1) || !atContentEdge(state, cursor + size, 1)) {
@@ -1832,9 +1832,9 @@ const inLiteral = (tree: Tree, position: number): boolean => {
 
 /**
  * A side of an empty pair that ends its block's content: whitespace or the line's edge, a table
- * pipe, (before it) nothing but block markers on the line (`>**|**`, `#**|**`, R4e), or (after it)
- * a lone backslash (`a **|**\ c`, where the toolbar puts a pair at a backslash token, R4f). The
- * toolbar's pair there reads as one (R3h), though the characters around it don't mirror.
+ * pipe, (before it) nothing but block markers on the line (`>**|**`, `#**|**`), or (after it)
+ * a lone backslash (`a **|**\ c`, where the toolbar puts a pair at a backslash token). The
+ * toolbar's pair there reads as one, though the characters around it don't mirror.
  */
 const atContentEdge = (state: EditorState, position: number, side: -1 | 1): boolean => {
     const char = side < 0 ? charBefore(state, position) : charAfter(state, position);
@@ -1946,7 +1946,7 @@ const findTextPair = (
     const length = characters.length;
     const opened = !!part.block && readFromInsideLine(state, part.block.from);
     const pairs = textPairs(state, tree, scope, part, characters, opened);
-    // The part as it is first, then moved past the marker characters at its edges (rule 1), the
+    // The part as it is first, then moved past the marker characters at its edges, the
     // innermost pair that holds it; an escaped character is text, which it doesn't move past.
     let best: [number, number] | null = null;
     for (const [index, [from, to]] of selectionVariants(state, part, true).entries()) {
@@ -1954,7 +1954,7 @@ const findTextPair = (
         if (index > 0 && from === part.from && to === part.to) continue;
         for (const [open, close] of pairs) {
             if (open > from || to > close + length) continue;
-            // A longer pair reads as none, wherever the cursor is in it (R8c).
+            // A longer pair reads as none, wherever the cursor is in it.
             if (close + length - open > TEXT_PAIR_REACH) continue;
             if (!best || close - open < best[1] - best[0]) best = [open, close];
         }
@@ -1979,17 +1979,17 @@ const markerAround = (state: EditorState, tree: Tree, position: number): boolean
     const content = nestableContent(span) ?? { from: span.from, to: span.to };
     if (!hasWordCharacter(state.sliceDoc(content.from, content.to))) return false;
     // A parse, so it is kept for the document: every style the toolbar reads on an update shares
-    // it (R4a).
+    // it.
     return !cached(state, tree, `partner ${span.from} ${node.from}`, () =>
         takesPartner(state, span, node),
     );
 };
 
-/** How far around a marker the check for its partner parses the block, in characters (R4a). */
+/** How far around a marker the check for its partner parses the block, in characters. */
 const PARTNER_REACH = 4000;
 
 /**
- * The span's other marker, whole, still opens or closes a span once this marker is gone (R7e: a
+ * The span's other marker, whole, still opens or closes a span once this marker is gone (a
  * marker that keeps only a part, `(*|*(` + `x(*=**` where the closer's star goes to an italic,
  * took no partner, and its span reads). The parse covers
  * the block within `PARTNER_REACH` of the other marker, so a long paragraph costs no more than a

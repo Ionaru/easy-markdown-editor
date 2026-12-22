@@ -124,8 +124,8 @@ const inlineContent = (state: EditorState, node: SyntaxNode): Span | null => {
     while (from < to && /[ \t]/.test(charAt(state, from))) from++;
     while (to > from && /[ \t]/.test(charAt(state, to - 1))) to--;
     // An empty heading with a closing sequence (`#  #`): a pair goes past the space the opening
-    // `#`s need and before the one the closing `#`s need (`# **** #`, C9-6). With a single space
-    // or tab between them no point keeps both, so it has no content and takes no pair (R4f).
+    // `#`s need and before the one the closing `#`s need (`# **** #`). With a single space
+    // or tab between them no point keeps both, so it has no content and takes no pair.
     if (closing && from === to) {
         const start = (node.getChild("HeaderMark")?.to ?? closing.from) + 1;
         return start < closing.from ? { from: start, to: closing.from - 1 } : null;
@@ -166,7 +166,7 @@ const prefixBase = (prefix: string): number => quoteBase(prefix, prefix.lastInde
  * reads it too); it may sit up to three columns past that, and a line up to three columns further
  * in than it then counts as one that can start a block. Where both lines have the same quote
  * marks, each line's text is measured from the column its last quote mark takes it to
- * (`quoteBase`: a tab after `>` on one of them and a space on the other, C9-9).
+ * (`quoteBase`: a tab after `>` on one of them and a space on the other).
  */
 export const indentedPast = (
     state: EditorState,
@@ -195,7 +195,7 @@ const isBlank = (text: string): boolean => !/[^ \t]/.test(text);
 
 /**
  * A line's first characters, enough to tell its block markers and whether it is blank (a longer
- * line counts as text), without the whole text of a line of megabytes (R4a).
+ * line counts as text), without the whole text of a line of megabytes.
  */
 const lineHead = (state: EditorState, line: Line): string =>
     line.length > LINE_HEAD ? state.sliceDoc(line.from, line.from + LINE_HEAD) + "." : line.text;
@@ -290,7 +290,7 @@ export const underlineAfter = (state: EditorState, block: Span): string => {
     const text = state.sliceDoc(start, next.to);
     if (!isUnderlineText(text)) return "";
     // A heading's underline, not a thematic break under a quote or list (`---` after `> a`), in
-    // the tree the reading or toggle reads (R7a).
+    // the tree the reading or toggle reads.
     const at = start + (text.length - text.trimStart().length);
     const mark = treeAt(state, at).resolveInner(at, 1);
     return mark.name === "HeaderMark" && mark.parent?.name.startsWith("SetextHeading")
@@ -301,7 +301,7 @@ export const underlineAfter = (state: EditorState, block: Span): string => {
 /**
  * Text that holds only block markers: quote markers, list markers (each followed by whitespace,
  * the last one maybe bare) and a heading's `#`s last. The toolbar's empty pair right after it
- * reads as one (R3h, R4e: `#**|**`, and `***|**` after a bare bullet).
+ * reads as one (`#**|**`, and `***|**` after a bare bullet).
  */
 export const isBlockPrefix = (text: string): boolean =>
     /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)))*(?:[ \t]*#{1,6}(?=[ \t]|$))?[ \t]*$/.test(
@@ -346,7 +346,7 @@ export const eachPart = (
             return visit(part);
         });
     }
-    // A selection of only whitespace or block syntax acts like a cursor at its start (rule 13), or
+    // A selection of only whitespace or block syntax acts like a cursor at its start, or
     // at its first block syntax when that is on a later line; one that only holds code is left
     // alone.
     if (found || plain) return;
@@ -410,12 +410,12 @@ const cursorPart = (
     if (!plain && line.from === line.to) plain = plainBlockAt(tree, position);
     const inside = segments.find((segment) => segment.from <= position && position <= segment.to);
     // In indented code only when the code starts after the block markers before the pair:
-    // `    -~|~` is code text (rule 10), `    **|**` the toolbar's pair on a blank line (R3h), as
+    // `    -~|~` is code text, `    **|**` the toolbar's pair on a blank line, as
     // is `1.     **|**`.
     const found = plain as SyntaxNode | null;
     const code = found?.name === "CodeBlock" ? found.from : null;
     if (isPairLine(state, line, position, characters, code) && !isInsideFence(plain, line)) {
-        // In the block it sits in, if any, so other ranges in that block group with it (R2o).
+        // In the block it sits in, if any, so other ranges in that block group with it.
         return at(position, plain ? null : (inside?.block ?? null));
     }
     if (plain) return null;
@@ -477,9 +477,9 @@ const contentBelow = (state: EditorState, tree: Tree, line: Line): Span | null =
 
 /**
  * Places a cursor in a table row. Each cell runs from pipe to pipe: a cursor in a cell's content
- * or padding stays where it is, and an empty cell gets its pair at the cursor (R3j). A cursor
+ * or padding stays where it is, and an empty cell gets its pair at the cursor. A cursor
  * right after an inner pipe acts as the end of the cell before it, right after the row's first
- * pipe as the start of the first cell, and right before a pipe as the end of that cell (R2a).
+ * pipe as the start of the first cell, and right before a pipe as the end of that cell.
  */
 const cellPart = (state: EditorState, row: SyntaxNode, position: number): Part => {
     const pipes = row.getChildren("TableDelimiter");
@@ -513,7 +513,7 @@ const cellPart = (state: EditorState, row: SyntaxNode, position: number): Part =
     const place = (span: Span, where: number): Part => {
         const cell = cellOf(span);
         if (!cell) return { from: where, to: where, block: { from: where, to: where } };
-        // A cursor in the padding gets its pair there (R3j): the block holds it, so the pair's
+        // A cursor in the padding gets its pair there: the block holds it, so the pair's
         // reading parses the cell's text with the pair where it goes.
         const content = { from: Math.min(cell.from, where), to: Math.max(cell.to, where) };
         return { from: where, to: where, block: content };
@@ -544,7 +544,7 @@ const cellPart = (state: EditorState, row: SyntaxNode, position: number): Part =
 };
 
 /**
- * A line that holds only the toolbar's empty pair with the cursor in its middle (R3h): a run of
+ * A line that holds only the toolbar's empty pair with the cursor in its middle: a run of
  * marker characters that mirrors itself around the cursor, after nothing but block markers
  * (`-**|**`, `>~~|~~`, `==|==` under a paragraph).
  */
@@ -565,8 +565,8 @@ const isPairLine = (
     // A configured marker's empty pair holds its text on each side (`==|==`, not an underline's
     // `=|=`).
     if (!/^[*_~`]+$/.test(text.slice(at - size, at)) && size < characters.length) return false;
-    // A bare bullet's star may touch the pair (`*~~~~` from `*`, R4e), but a thematic break stays
-    // one (R3i: `**|*`); the prefix rules out other marker characters.
+    // A bare bullet's star may touch the pair (`*~~~~` from `*`), but a thematic break stays
+    // one (`**|*`); the prefix rules out other marker characters.
     if (own(text[at - size - 1]) && isStarRule(text)) return false;
     const before = text.slice(0, at - size);
     const prefix =
@@ -575,15 +575,15 @@ const isPairLine = (
 };
 
 /**
- * A line inside a fenced code block, its closing fence included: rule 10. A line that opens one
- * holds the toolbar's empty pair, even when a fence further down closes it (R3o).
+ * A line inside a fenced code block, its closing fence included, where no pair goes. A line that
+ * opens one holds the toolbar's empty pair, even when a fence further down closes it.
  */
 const isInsideFence = (node: SyntaxNode | null, line: Line): boolean =>
     node?.name === "FencedCode" && node.from < line.from;
 
 /**
  * How far a region parse reaches back from a range for a block to start at, and on past it for
- * the end of its block, in characters: the parse stays within a few milliseconds (R4a).
+ * the end of its block, in characters: the parse stays within a few milliseconds.
  */
 const REGION_BACK = 4000;
 const REGION_AHEAD = 3000;
@@ -637,7 +637,7 @@ const regions = new WeakMap<object, { parsed: Parsed[]; used: Parsed[]; tree: Tr
 /**
  * How far the parse that built a partial tree got, for the trees `latestTree` gives: CodeMirror's
  * parse context knows it, the tree's length doesn't (a parse that stops inside a quote closes the
- * quote at its full extent, so the tree runs on over lines it never parsed, C9-2). A tree that
+ * quote at its full extent, so the tree runs on over lines it never parsed). A tree that
  * isn't here is complete, or a tree `regionTree` built.
  */
 const parsedTo = new WeakMap<Tree, number>();
@@ -685,7 +685,7 @@ const READ_LINES = 16;
 /**
  * Where a parse must have got to for its tree to read the line at a position as the whole
  * document's does: the end of the next line, which may hold a list item's content under an empty
- * marker line (C9-3) or a setext underline, and past lines of only markers or whitespace (an
+ * marker line or a setext underline, and past lines of only markers or whitespace (an
  * empty nested item: `-\n  -\n  text`) to the next line with text, up to `READ_LINES`.
  */
 const readEnd = (state: EditorState, position: number): number => {
@@ -701,7 +701,7 @@ const readEnd = (state: EditorState, position: number): number => {
  * The editor's tree when its parse got past the ranges (`readEnd`). Otherwise (a large document
  * that is still being parsed) waits up to `wait` milliseconds for the parser, then parses a region
  * around each range (`regionTree`). The parses are kept for the document, so every cursor of a
- * toggle and every reading until the next change share them (R3n).
+ * toggle and every reading until the next change share them.
  */
 export const treeFor = (state: EditorState, ranges: readonly Span[], wait: number): Tree => {
     // Selection ranges are in order and don't overlap: the last one ends last.
@@ -717,9 +717,9 @@ export const treeFor = (state: EditorState, ranges: readonly Span[], wait: numbe
 
 /**
  * The tree for reading the pressed state, which runs on every update and so never waits for the
- * parser (R4a): the editor's tree, or a region parse, or null for a selection that reaches past
+ * parser: the editor's tree, or a region parse, or null for a selection that reaches past
  * the parsed tree and is too large to parse at once (it reads inactive until the parser gets
- * there, unless a toggle left it active, R9a).
+ * there, unless a toggle left it active).
  */
 export const readingTreeFor = (state: EditorState, range: Span): Tree | null => {
     const tree = latestTree(state);
@@ -729,7 +729,7 @@ export const readingTreeFor = (state: EditorState, range: Span): Tree | null => 
 };
 
 /**
- * The tree the last reading or toggle read a position from (C9-8): the editor's newest tree where
+ * The tree the last reading or toggle read a position from: the editor's newest tree where
  * its parse got past the position's line (and the lines after it that `readEnd` adds), else the
  * region parses that reading or toggle used, when one of them holds the position.
  */
@@ -745,8 +745,8 @@ export const treeAt = (state: EditorState, position: number): Tree => {
  * Parses of the blocks around ranges past the partial tree, as one tree of the document's length:
  * a parse per range (`regionAround`), shared by ranges whose regions overlap or lie within
  * `REGION_AHEAD` of each other, so cursors far apart cost a bounded parse each, not one over the
- * text between them (R7b). A kept parse is reused for a region it covers whole, never for one that
- * would reach past it (R7a).
+ * text between them. A kept parse is reused for a region it covers whole, never for one that
+ * would reach past it.
  */
 const regionTree = (state: EditorState, tree: Tree, ranges: readonly Span[]): Tree => {
     if (!state.facet(language)) return tree;
@@ -867,7 +867,7 @@ const covers = (old: Region, region: Region): boolean =>
 const parseRegion = (state: EditorState, parsed: Parsed[], region: Region): Parsed => {
     const edits = [...region.carried, ...region.leads];
     const texts = region.ranges.map((range) => editedSlice(state, range, edits));
-    // Lezer's own parser, without the editor language's nested parses of HTML tags (R7b), as the
+    // Lezer's own parser, without the editor language's nested parses of HTML tags, as the
     // parse checks use. Skipped text is left out of the parse, its nodes keep their positions.
     const parser = markdownLanguage.parser;
     const tree =
@@ -929,7 +929,7 @@ const gappedInput = (region: Region, texts: string[]) => {
  * a parse reads the range as the whole document does (`parseStart`) within `REGION_BACK`
  * characters; failing that, at the earliest line in that reach that starts without indentation,
  * so a fenced code block opened there (with blank lines in it) still reads as code. A fence opened
- * further up than the tree or that reach shows reads wrong until the parser gets there (R4a). The
+ * further up than the tree or that reach shows reads wrong until the parser gets there. The
  * parse ends at the first blank line after the range that no indented line follows (code, or a
  * list item's content, goes on past blank lines) and that follows no hard break, within
  * `REGION_AHEAD` characters. On a line longer than that reach (one paragraph of megabytes), it
@@ -955,7 +955,7 @@ const regionAround = (state: EditorState, tree: Tree, range: Span): Region => {
     // (which may leave out the blocks it is in: a lazy line in a quote), or on a line of text
     // right under it where the tree doesn't show its block ending there (a table row may follow,
     // a setext underline make it a heading), or finds no start (a table that starts further
-    // back): the start of that line's own parse (R7a), when that is within reach of it or on a
+    // back): the start of that line's own parse, when that is within reach of it or on a
     // line that isn't long; else, for a long line, a window inside it from the reach on, with its
     // context.
     const above = state.doc.lineAt(reach);
@@ -1049,7 +1049,7 @@ const GOES_ON = new Set(["Paragraph", "Task", "Table", "LinkReference"]);
 
 /**
  * Where a bounded parse that reads the line of a position as the tree does can start, no further
- * back than `reach` (R7a): at the line of the outermost block above or around the line that
+ * back than `reach`: at the line of the outermost block above or around the line that
  * starts within reach; past a block that starts further back and ends above the line, on the line
  * after it (or after the outermost block around it that ends there too); inside list items that
  * start further back, carrying their markers (`carry`). In a region parse of the tree, where that
@@ -1143,7 +1143,7 @@ export const parseStart = (
  * The first quote in a path of blocks that ends on the lines from `first` to `last`, as its index:
  * a line without its `>` that is blank, or that comes after a blank line (no paragraph it could go
  * on lazily); -1 for none. A partial tree cuts the quotes around its end short, but the lines
- * after it show where they end (the caller passes those within its reach: R4a). A line's first
+ * after it show where they end (the caller passes those within its reach). A line's first
  * characters tell.
  */
 const quoteEnd = (state: EditorState, path: SyntaxNode[], first: number, last: number): number => {
@@ -1186,7 +1186,7 @@ const blockBefore = (node: SyntaxNode | null): SyntaxNode | null => {
  * The first line of a paragraph from `reach` to `line` that reads as paragraph text on its own, in
  * the list items it carries: after quote markers and at most three spaces, a letter (which starts
  * no block syntax); or a word start in a line that starts before `reach`. A span crossing that
- * start reads wrong until the parser gets there (R4a).
+ * start reads wrong until the parser gets there.
  */
 const paragraphLine = (
     state: EditorState,
@@ -1393,7 +1393,7 @@ const LINE_HEAD = 64;
 
 /**
  * Where the parse of a window that starts inside a long line, at `at`, starts, and the context it
- * reads first (R7a): a parse of the lines above (from `parseStart`) and the line's first
+ * reads first: a parse of the lines above (from `parseStart`) and the line's first
  * characters shows the blocks the line is in. The window then gets the line's prefixes as a lead
  * in the text it skips right before it: each quote's `>` and each list item's marker (or, after
  * context lines, the indentation of a line that goes on in the item), an ATX heading's `#`s, an

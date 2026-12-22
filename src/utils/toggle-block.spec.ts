@@ -1729,7 +1729,7 @@ describe("overlapping ranges", () => {
             [[0, 8]],
         ],
         [
-            "a cursor reads italic, an overlapping selection does not (R2o)",
+            "a cursor reads italic, an overlapping selection does not",
             "x *a* y *b* z",
             [
                 [2, 2],
@@ -3134,7 +3134,7 @@ describe("undo steps", () => {
     });
 });
 
-describe("selection direction (assert anchor and head)", () => {
+describe("selection direction", () => {
     it.each<
         [
             string,
@@ -5748,6 +5748,17 @@ describe("lone backslashes", () => {
             [24, 48],
             true,
             "> bc\\\n \n2) x[l](u)\\=\n2) \\\n  x- ==\\=  \n\\\n  ``",
+        ],
+        [
+            "a lone backslash below a line of one no-break space",
+            "> bc\\\n\u00a0\n2) x[l](u)\\=\n2) \\\n  x- ==\\=  \n\\\n  ``",
+            [24, 24],
+            "`",
+            null,
+            "> bc\\\n\u00a0\n2) x[l](u)\\=\n2) ````\\\n  x- ==\\=  \n\\\n  ``",
+            [26, 26],
+            true,
+            "> bc\\\n\u00a0\n2) x[l](u)\\=\n2) \\\n  x- ==\\=  \n\\\n  ``",
         ],
         [
             "a lone backslash whose empty pair reads",

@@ -72,7 +72,7 @@ export interface Wrap extends Span {
 
 const WORD_PART = "[\\p{L}\\p{N}\\p{M}\\u200c\\u200d]+";
 
-/** A joiner run: `_ ' - . ’` and backslash escapes, or `,` `:` between digits (R3l). */
+/** A joiner run: `_ ' - . ’` and backslash escapes, or `,` `:` between digits. */
 const JOINER = "(?:(?:[_'’.-]|\\\\[!-/:-@[-`{-~])+|(?<=\\p{N})[,:](?=\\p{N}))";
 
 /** Word characters, joined by joiner runs that have a word character on both sides. */
@@ -236,7 +236,7 @@ const widenToAtom = (state: EditorState, tree: Tree, block: Span, target: Span):
             let span: Span = node;
             if (node.name === "HTMLTag") {
                 // Found once per block and tree: the span search widens up to 48 x 48 spans
-                // (C9-15).
+                //.
                 elements ??= cached(state, tree, `html ${block.from}-${block.to}`, () =>
                     htmlElements(state, tree, block),
                 );
@@ -301,8 +301,8 @@ const isAtEmptyPoint = (state: EditorState, cursor: number): boolean => {
  * can't parse, `*(a)*` can), and when unmatched markers in the token break that, only over the
  * letters that touch it. Last come the target's whole lines, then its whole block. Markers the
  * parser doesn't know (`==`) widen the same way, short of the lines, until GFM's flanking rules
- * read their pair (R3k: `==(==a)` can't pair, `==(a)==` can). A wrap's escapes must leave the
- * text rendering as before once the pair comes off (R7c, `escapesKeep`), or a wider or unescaped
+ * read their pair (`==(==a)` can't pair, `==(a)==` can). A wrap's escapes must leave the
+ * text rendering as before once the pair comes off (`escapesKeep`), or a wider or unescaped
  * option goes first. When none parses, the plain pair comes back marked `unread`.
  */
 export const wrapTarget = (
@@ -313,8 +313,8 @@ export const wrapTarget = (
     characters: string,
 ): Wrap => {
     const plain = planWrap(state, tree, block, target, characters);
-    // Markers the parser doesn't know pair by the GFM flanking rules too (R3k), and get escapes
-    // like Markdown's (R3f).
+    // Markers the parser doesn't know pair by the GFM flanking rules too, and get escapes
+    // like Markdown's.
     const escapes = [false, true];
     const options = [
         () => target,
@@ -324,7 +324,7 @@ export const wrapTarget = (
         () => widenOverBrackets(state, tree, block, target),
     ];
     // Last, the whole lines, then the whole block, with their stray markers escaped. Markers the
-    // parser doesn't know keep a run they can't pair in as literal text (R3k).
+    // parser doesn't know keep a run they can't pair in as literal text.
     if (isMarkdownMarker(characters)) {
         options.push(
             () => widenToLines(state, tree, block, target, false),
@@ -342,7 +342,7 @@ export const wrapTarget = (
             if (option.from > target.from || option.to < target.to) continue;
             for (const escape of escapes) {
                 const wrap = planWrap(state, tree, block, option, characters, escape);
-                // An empty code pair that would open a fence is no option (R4f).
+                // An empty code pair that would open a fence is no option.
                 if (wrap.unread) continue;
                 if (!wrapsRender(state, block, [wrap], characters, exact)[0]) continue;
                 if (!keepsStrays(state, tree, block, wrap, characters)) continue;
@@ -372,7 +372,7 @@ export const wrapTarget = (
         }
     }
     // Before nothing, the same options with the same-style spans inside kept, nested, where
-    // merging them leaves no pair that parses (R5a: `*a*__b__` + `_` gives `_*a*__b___`).
+    // merging them leaves no pair that parses (`*a*__b__` + `_` gives `_*a*__b___`).
     for (const option of [...targets, ...lines, ...wide]) {
         if (option.from > target.from || option.to < target.to) continue;
         for (const escape of escapes) {
@@ -383,12 +383,12 @@ export const wrapTarget = (
             if (escapesKeep(state, tree, block, wrap, characters)) return wrap;
         }
     }
-    // No pair at all rather than one that never reads (R4f).
+    // No pair at all rather than one that never reads.
     return { ...plain, unread: true };
 };
 
 /**
- * Lezer's subscript and superscript, which the toolbar reads as text (R2h): an escape that ends
+ * Lezer's subscript and superscript, which the toolbar reads as text: an escape that ends
  * one changes nothing it reads, nor does an escape only one holds (`~a\ b~`'s escaped space).
  */
 const SCRIPT_NODES = new Set(["Subscript", "Superscript", "SubscriptMark", "SuperscriptMark"]);
@@ -448,7 +448,7 @@ const escapedContent = (
  * What a block's content renders as: its nodes (with each offset taken back past the
  * backslashes in `added`, which must each start an escape but a lazy underline's) and, for
  * markers the parser doesn't know, their text pairs, read without the backslashes in `lazy` (a
- * lazy underline's `===` is one run, which pairs with nothing, R3k); read by the editor's grammar
+ * lazy underline's `===` is one run, which pairs with nothing); read by the editor's grammar
  * (subscripts and superscripts as text) or, with `preview`, without them. Null when a backslash
  * in `added` other than a lazy underline's escapes nothing.
  */
@@ -459,7 +459,7 @@ const renderShape = (
 ): string | null => {
     const back = (offset: number) => offset - added.filter((at) => at < offset).length;
     // A lazy underline's backslash only keeps the line from reading as an underline: in a code
-    // span, which a lazy line can go on in, it escapes nothing, and the text reads the same (C9-14).
+    // span, which a lazy line can go on in, it escapes nothing, and the text reads the same.
     const owned = new Set(added.filter((at) => !lazy.includes(at)));
     const optional = new Set(lazy);
     const nodes: string[] = [];
@@ -502,7 +502,7 @@ const renderShape = (
 };
 
 /**
- * Whether a wrap's escapes leave its block rendering as before once the pair comes off (R7c): a
+ * Whether a wrap's escapes leave its block rendering as before once the pair comes off: a
  * backslash before a backtick still lets the run close a code span (`` `a\`\`b `` holds code
  * that `` `a``b `` doesn't), so such an escape is no option. Where Lezer's subscript reads the
  * text otherwise than the preview (`*~a*` is italic only without it; `~a</b>~` holds a tag only
@@ -516,7 +516,7 @@ const escapesKeep = (
     characters: string,
 ): boolean => {
     if (!wrap.escapes.length || !state.facet(language)) return true;
-    // The pairs the new one merges are gone either way (R3d).
+    // The pairs the new one merges are gone either way.
     const cuts = wrap.merged.flatMap(({ open, close }) => [open, close]);
     const escaped = escapedContent(state, block, wrap.escapes, cuts);
     return [false, true].some((preview) => {
@@ -524,17 +524,17 @@ const escapesKeep = (
         const before = cached(state, tree, key, () =>
             renderShape(escapedContent(state, block, [], cuts), characters, preview),
         );
-        // A shape that can't be read (an escape that escapes nothing) keeps nothing (C9-14).
+        // A shape that can't be read (an escape that escapes nothing) keeps nothing.
         return before !== null && renderShape(escaped, characters, preview) === before;
     });
 };
 
 /**
  * Whether the runs of a new pair's marker character that touch it and that no span owns stay
- * text with the pair in (rule 4, R3f): joined to the new marker, such a run may pair on with a
+ * text with the pair in: joined to the new marker, such a run may pair on with a
  * later span's marker (`*word](u)**~~é**` + `**` gives `***word**](u)**~~é**`, whose bold then
- * reads as italic, C9-10), and then a wrap that escapes it goes first (`\***word**`). Code
- * picks its own run length (R3g), and configured marker text escapes such runs always (R3k).
+ * reads as italic), and then a wrap that escapes it goes first (`\***word**`). Code
+ * picks its own run length, and configured marker text escapes such runs always.
  */
 export const keepsStrays = (
     state: EditorState,
@@ -619,17 +619,17 @@ const spansAround = (
 
 /**
  * The new pair around a target, before the parse check. Same-style pairs inside the target always
- * go, since the new pair styles their text (R3d: `**one** and **two**` becomes
+ * go, since the new pair styles their text (`**one** and **two**` becomes
  * `**one and two**`); with `escape`, each run of the marker's character in or touching the
  * target that no span owns and no code span holds gets a backslash, since it would take a new
- * marker as its partner (R3f: `2\**3*`). Code takes a run of backticks that no stray run in the
- * block and no run in the target can close (R3g), with a space inside when the code starts or
+ * marker as its partner (`2\**3*`). Code takes a run of backticks that no stray run in the
+ * block and no run in the target can close, with a space inside when the code starts or
  * ends with a backtick; with `escape`, a stray run touching the target gets backslashes instead
  * (`` `e`\` ``); with `shortest`, only the runs in the target count; an empty target gets the
  * run `emptyCodePair` picks. Markers the parser doesn't know merge their text pairs inside the
  * target and, with `escape`, escape the characters of their text that no pair owns in or
  * touching it. With `nest`, Markdown markers other than code keep the same-style spans inside
- * the target, for when no merge parses (R5a).
+ * the target, for when no merge parses.
  */
 export const planWrap = (
     state: EditorState,
@@ -662,7 +662,7 @@ export const planWrap = (
     }
     if (!markdown) {
         // Marker text pairs inside the target merge too (`==a== b` + `==` gives `==a b==`), and
-        // so do the parsed spans the marker reads as its own (`~~a~~ b` + `~`, R4g).
+        // so do the parsed spans the marker reads as its own (`~~a~~ b` + `~`).
         const length = characters.length;
         const opened = readFromInsideLine(state, block.from);
         for (const [open, close] of textPairs(state, tree, block, target, characters, opened)) {
@@ -734,8 +734,8 @@ export const planWrap = (
 /**
  * Whether the toolbar's empty pair at a point would open a fence: three backticks or tildes or
  * more that start a line with text after them (and, for backticks, no backtick there). The fence
- * takes the rest of the block, and the pair never reads (R4f). A pair alone on its line is the
- * toolbar's empty pair still (R3o). On a continuation line the pair must start the line's text,
+ * takes the rest of the block, and the pair never reads. A pair alone on its line is the
+ * toolbar's empty pair still. On a continuation line the pair must start the line's text,
  * not indented past the block's (`indentedPast`: `a\n    ~~~~b` is the paragraph's text), and a
  * list marker there is text too (`a\n2. ~~~~b`). With `close`, the opener of a pair with text
  * whose closer is there: its marker alone is the run, and a closer on the line is in the info
@@ -771,8 +771,8 @@ const FENCE_PREFIX = /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t])))*[ \t]*$/;
 /**
  * The toolbar's empty code pair at a point. It is one run of backticks, which a run of the same
  * length anywhere in the block could pair with (a stray one, or one a removal frees), so it takes
- * a length no run in the block has, nor any in `taken` (R3g: the markers of other new pairs).
- * When that run would open a fence, the pair is `unread` (R4f).
+ * a length no run in the block has, nor any in `taken` (the markers of other new pairs).
+ * When that run would open a fence, the pair is `unread`.
  */
 export const emptyCodePair = (
     state: EditorState,
@@ -800,7 +800,7 @@ const backtickRuns = (state: EditorState, tree: Tree, block: Span): Span[] =>
         })),
     );
 
-/** The runs of backticks in a block that no code span holds (R3g), found once per block. */
+/** The runs of backticks in a block that no code span holds, found once per block. */
 const strayBackticks = (state: EditorState, tree: Tree, block: Span): Span[] =>
     cached(state, tree, `backticks ${block.from}-${block.to}`, () =>
         backtickRuns(state, tree, block).filter((run) => isLiteral(state, tree, run.from)),
@@ -811,7 +811,7 @@ const strayBackticks = (state: EditorState, tree: Tree, block: Span): Span[] =>
  * be blank, which ends the paragraph (`` `\n` `` alone on its lines), or would open a quote, list,
  * heading or fence (`_>_` at a line's start, `` `**`` `` that leaves three backticks; not on a
  * line indented past the block's, `indentedPast`). Such a pair stays, nested in the new one, since
- * rule 9 keeps the blocks as they are.
+ * a new pair keeps the blocks as they are.
  */
 const uncoversBlock = (state: EditorState, block: Span, target: Span, pair: Pair): boolean =>
     [pair.open, pair.close].some((mark) => {
@@ -837,8 +837,8 @@ const uncoversBlock = (state: EditorState, block: Span, target: Span, pair: Pair
 
 /**
  * A marker character at a position that no parsed span owns, no backslash escapes and no code
- * span or other literal text holds: a backslash there would change the code's text (R3f), and a
- * backtick in a code span's content can't close a new code pair (R3g).
+ * span or other literal text holds: a backslash there would change the code's text, and a
+ * backtick in a code span's content can't close a new code pair.
  */
 const isLiteral = (state: EditorState, tree: Tree, position: number): boolean => {
     for (let node: SyntaxNode | null = tree.resolveInner(position, 1); node; node = node.parent) {
@@ -851,7 +851,7 @@ const isLiteral = (state: EditorState, tree: Tree, position: number): boolean =>
 
 /**
  * The literal marker characters in a run that touches a target's edges and, with `inside`, in
- * the target (R3f).
+ * the target.
  */
 const literalsAround = (
     state: EditorState,
@@ -879,7 +879,7 @@ const literalsAround = (
 /**
  * The characters of configured marker text, in or touching a target, that no text pair owns, no
  * backslash escapes and no code span or other literal text holds: next to the new marker they
- * would make a longer run, which is literal (R3k), so they get a backslash too (R3f: `=` + `==`
+ * would make a longer run, which is literal, so they get a backslash too (`=` + `==`
  * gives `==\===`).
  */
 const textLiteralsAround = (
@@ -908,8 +908,9 @@ const textLiteralsAround = (
 
 /**
  * Whether a character of a configured marker's text is literal: in no code span or other literal
- * node, not escaped, and no marker of a parsed span (an italic's `*`, R4g's `~~`). Lezer's
- * subscript and superscript marks are text to the toolbar (R2h): configured `~` pairs by the GFM
+ * node, not escaped, and no marker of a parsed span (an italic's `*`, or `~~` where
+ * `~` is configured). Lezer's
+ * subscript and superscript marks are text to the toolbar: configured `~` pairs by the GFM
  * rules instead (`~ab~~` has no pair, so its tildes get backslashes).
  */
 const isTextLiteral = (state: EditorState, tree: Tree, position: number): boolean => {
@@ -937,8 +938,8 @@ const innerPairs = (state: EditorState, tree: Tree, target: Span, characters: st
 /**
  * Widens a target over the spans of the style right next to it whose markers use the same
  * character: the new markers would join theirs into one run, which re-pairs (`~~a~~` + `b` would
- * give `~~a~~~~b~~`, where the first span no longer parses), so they merge instead (Q6, R3d).
- * A neighbour whose far marker belongs to a longer run stays out (Q3).
+ * give `~~a~~~~b~~`, where the first span no longer parses), so they merge instead.
+ * A neighbour whose far marker belongs to a longer run stays out.
  */
 const widenOverSameStyle = (
     state: EditorState,
@@ -968,7 +969,7 @@ const widenOverSameStyle = (
 };
 
 /**
- * Widens a target over the pairs of marker text it cuts, as over a styled span (rule 6, R4h):
+ * Widens a target over the pairs of marker text it cuts, as over a styled span:
  * `x ==a` in `x ==a y== z` + `==` becomes `x ==a y==`, whose pair then merges. A target inside a
  * pair's text stays.
  */
@@ -1132,7 +1133,7 @@ const widenOverBrackets = (state: EditorState, tree: Tree, block: Span, target: 
 /**
  * Whether a span that shares a marker with a run next to it reads active at the toggled
  * selection, `from`..`to` with the new markers: the selection, as it is or moved past the marker
- * characters at its edges, must lie inside it (rule 1). `~*` + `**` gives `**~***`, whose bold
+ * characters at its edges, must lie inside it. `~*` + `**` gives `**~***`, whose bold
  * leaves the old star out. Moved, it must not also lie in a span of the style around it as it
  * is, which reads first: `2_` + `__` inside a bold gives `__2___`, read as the outer bold.
  */
@@ -1152,7 +1153,7 @@ const readsAfter = (text: string, span: SyntaxNode, from: number, to: number): b
 /** A table's delimiter row: dashes between pipes, at least one pipe. */
 const DELIMITER_ROW = /^(?=[^|]*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 
-/** A line's text without its quote markers and indentation (a deep `>` is text, C9-11). */
+/** A line's text without its quote markers and indentation (a deep `>` is text). */
 const lineText = (state: EditorState, line: Line): string =>
     state.sliceDoc(linePrefixEnd(state, line), line.to);
 
@@ -1206,7 +1207,7 @@ const tables = (tree: Tree): number => {
 /**
  * Whether the middle of an empty pair, `cursor` in the parsed `text`, is still the toolbar's
  * empty pair: in no fenced code, in no marker of a span whose content holds a letter or digit
- * (R2d, as when an empty code pair takes a run a removal leaves as its partner), and with no
+ * (as when an empty code pair takes a run a removal leaves as its partner), and with no
  * marker character right outside the run that mirrors around it, which the pressed state
  * doesn't read as one (`` `~~|~~`~~ ``). Two empty pairs that pair with each other around plain
  * text (two empty code pairs of one length) still hold, as the toolbar has always left them,
@@ -1244,7 +1245,7 @@ const emptyHolds = (text: string, tree: Tree, cursor: number, empty: Set<number>
  * with `exact`, whose markers are exactly the new ones; an empty pair must hold as `emptyHolds`
  * says. Markers the parser doesn't know must pair by `markerTextPairs`. Text in `cuts` (the
  * markers other ranges remove) is left out, or replaced with a cut's `insert` (the escapes that
- * keep the blocks as those removals would leave them, R9b). The content leaves out the prefixes
+ * keep the blocks as those removals would leave them). The content leaves out the prefixes
  * of continuation lines (quote markers, list indentation), which would otherwise read as code or
  * quotes on their own.
  */
@@ -1351,9 +1352,9 @@ export const wrapsRender = (
     }
     text += underlineAfter(state, block);
     // A marker or escape in a line of a paragraph or heading that GFM reads as a table's header
-    // or delimiter row (rule 9, R2a: Lezer read the lines as text, a setext heading's, and splits
+    // or delimiter row (Lezer read the lines as text, a setext heading's, and splits
     // the blocks around them anew once a row's cells change). A table cell is one line; a block
-    // that a long line's window starts (R7a) goes on from lines before it.
+    // that a long line's window starts goes on from lines before it.
     const oneLine =
         state.doc.lineAt(block.from).number === state.doc.lineAt(block.to).number &&
         !isWindowStart(state, block.from);
@@ -1392,7 +1393,7 @@ export const wrapsRender = (
         );
         return wraps.map((wrap, index) => {
             const close = (closes[index] ?? 0) - wrap.marker.length;
-            // A pair longer than the reading's reach would read as none (R8c, R4f): its markers
+            // A pair longer than the reading's reach would read as none: its markers
             // and target, with every escape counted in.
             const length = wrap.to - wrap.from + 2 * wrap.marker.length + wrap.escapes.length;
             if (length > TEXT_PAIR_REACH) return false;
@@ -1409,7 +1410,7 @@ export const wrapsRender = (
     );
     const tree = markdownLanguage.parser.parse(text);
     // An empty pair holds while it opens no fence and pairs into no span with text around its
-    // middle (R2d, R4f).
+    // middle.
     const empty = new Set(opens.filter((_, index) => wraps[index]?.from === wraps[index]?.to));
     wraps.forEach((wrap, index) => {
         if (wrap.from === wrap.to) {
