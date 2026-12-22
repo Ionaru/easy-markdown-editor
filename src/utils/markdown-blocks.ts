@@ -466,7 +466,6 @@ const cursorPart = (
     const found = plain as SyntaxNode | null;
     const code = found?.name === "CodeBlock" ? found.from : null;
     if (isPairLine(state, line, position, characters, code) && !isInsideFence(plain, line)) {
-        // In the block it sits in, if any, so other ranges in that block group with it.
         return at(position, plain ? null : (inside?.block ?? null));
     }
     if (plain) return null;
@@ -660,8 +659,6 @@ export interface ParseStart {
 /** A region of the document to parse on its own. */
 interface Region extends ParseStart {
     to: number;
-    /** Whether it ends where the block around its range does (a blank line, the document's end). */
-    closed: boolean;
     /**
      * The spans of the region the parse reads, in order: the whole region, or with parts of it
      * skipped, the context a window inside a long line reads before it (`windowStart`).
@@ -678,12 +675,12 @@ interface Parsed extends Region {
 
 /**
  * The region parses of a document, newest last, and the tree the last reading or toggle built
- * from them (`used`): checkBlock runs on every update while the parser works, and the checks of a
+ * from one of them (`used`): checkBlock runs on every update while the parser works, and the checks of a
  * toggle read the toggle's tree (`treeAt`).
  */
 const regions = new WeakMap<
     object,
-    { parsed: Parsed[]; used: Parsed[]; tree: Tree | null; base: Tree | null }
+    { parsed: Parsed[]; used: Parsed | null; tree: Tree; base: Tree }
 >();
 
 /**
@@ -750,21 +747,20 @@ const readEnd = (state: EditorState, position: number): number => {
 };
 
 /**
- * The editor's tree when its parse got past the ranges (`readEnd`). Otherwise (a large document
+ * The editor's tree when its parse got past the range (`readEnd`). Otherwise (a large document
  * that is still being parsed) waits up to `wait` milliseconds for the parser, then parses a region
  * around each range (`regionTree`). The parses are kept for the document, so every cursor of a
  * toggle and every reading until the next change share them.
  */
-export const treeFor = (state: EditorState, ranges: readonly Span[], wait: number): Tree => {
-    // Selection ranges are in order and don't overlap: the last one ends last.
-    const end = readEnd(state, ranges.at(-1)?.to ?? 0);
+export const treeFor = (state: EditorState, range: Span, wait: number): Tree => {
+    const end = readEnd(state, range.to);
     const tree = latestTree(state);
     if (parsedLength(tree) >= end) return tree;
     if (ensureSyntaxTree(state, end, wait)) {
         const done = latestTree(state);
         if (parsedLength(done) >= end) return done;
     }
-    return regionTree(state, latestTree(state), ranges);
+    return regionTree(state, latestTree(state), range);
 };
 
 /**
@@ -777,66 +773,37 @@ export const readingTreeFor = (state: EditorState, range: Span): Tree | null => 
     const tree = latestTree(state);
     if (parsedLength(tree) >= readEnd(state, range.to)) return tree;
     if (range.to - range.from > REGION_BACK + REGION_AHEAD) return null;
-    return regionTree(state, tree, [range]);
+    return regionTree(state, tree, range);
 };
 
 /**
  * The tree the last reading or toggle read a position from: the editor's newest tree where
  * its parse got past the position's line (and the lines after it that `readEnd` adds), else the
- * region parses that reading or toggle used, when one of them holds the position.
+ * region parse that reading or toggle used, when it holds the position.
  */
 const treeAt = (state: EditorState, position: number): Tree => {
     const tree = latestTree(state);
     if (parsedLength(tree) >= readEnd(state, position)) return tree;
     const kept = regions.get(state.doc);
-    const held = kept?.used.some((region) => holds(region, { from: position, to: position }));
-    return (held && kept?.tree) || tree;
+    return kept?.used && holds(kept.used, position) ? kept.tree : tree;
 };
 
 /**
- * Parses of the blocks around ranges past the partial tree, as one tree of the document's length:
- * a parse per range (`regionAround`), shared by ranges whose regions overlap or lie within
- * `REGION_AHEAD` of each other, so cursors far apart cost a bounded parse each, not one over the
- * text between them. A kept parse is reused for a region it covers whole, never for one that
+ * A parse of the blocks around a range past the partial tree (`regionAround`), as a tree of the
+ * document's length. A kept parse is reused for a region it covers whole, never for one that
  * would reach past it.
  */
-const regionTree = (state: EditorState, tree: Tree, ranges: readonly Span[]): Tree => {
+const regionTree = (state: EditorState, tree: Tree, range: Span): Tree => {
     if (!state.facet(language)) return tree;
-    const wanted: Region[] = [];
-    for (const range of ranges) {
-        const last = wanted.at(-1);
-        // A range inside the last region, which ends where its block does, reads from it.
-        const line = { from: range.from, to: state.doc.lineAt(range.to).to };
-        if (last?.closed && holds(last, line)) continue;
-        const next = regionAround(state, tree, range);
-        if (!last || next.from - last.to > REGION_AHEAD) wanted.push(next);
-        else wanted[wanted.length - 1] = join(last, next);
-    }
-    let kept = regions.get(state.doc);
-    if (!kept) regions.set(state.doc, (kept = { parsed: [], used: [], tree: null, base: null }));
-    const parsed = kept.parsed;
-    const used: Parsed[] = [];
-    for (let region of wanted) {
-        let found = parsed.find((old) => covers(old, region));
-        if (found && found === used.at(-1)) continue;
-        // Kept parses that overlap each other give way to one parse over both.
-        for (let last = used.at(-1); last && (found ?? region).from < last.to; last = used.at(-1)) {
-            used.pop();
-            region = join(last, found ?? region);
-            found = undefined;
-        }
-        used.push(found ?? parseRegion(state, parsed, region));
-    }
-    const first = used[0];
-    if (!first) return tree;
-    // The same parses over the same partial tree: the tree built from them last time, so results
+    const region = regionAround(state, tree, range);
+    const kept = regions.get(state.doc) ?? { parsed: [], used: null, tree, base: tree };
+    regions.set(state.doc, kept);
+    const used =
+        kept.parsed.find((old) => covers(old, region)) ?? parseRegion(state, kept.parsed, region);
+    // The same parse over the same partial tree: the tree built from it last time, so results
     // `cached` for it serve every style and update until the parser gets further.
-    const same =
-        kept.base === tree &&
-        used.length === kept.used.length &&
-        used.every((region, index) => region === kept.used[index]);
-    if (kept.tree && same) return kept.tree;
-    // A tree of the document's length with each parse at its offset. Tree is @lezer/common's
+    if (kept.base === tree && kept.used === used) return kept.tree;
+    // A tree of the document's length with the parse at its offset. Tree is @lezer/common's
     // class, which src doesn't import directly.
     const TreeType = tree.constructor as new (
         type: Tree["type"],
@@ -846,67 +813,15 @@ const regionTree = (state: EditorState, tree: Tree, ranges: readonly Span[]): Tr
     ) => Tree;
     kept.used = used;
     kept.base = tree;
-    kept.tree = new TreeType(
-        first.tree.type,
-        used.map((region) => region.tree),
-        used.map((region) => region.from),
-        state.doc.length,
-    );
+    kept.tree = new TreeType(used.tree.type, [used.tree], [used.from], state.doc.length);
     return kept.tree;
 };
 
-/**
- * One region over two: from the earlier start, with what it carries, to the later end. The text
- * between them is parsed too, and so is what one skips of a long line and the other reads.
- */
-const join = (a: Region, b: Region): Region => {
-    const start = b.from < a.from ? b : a;
-    const end = b.to > a.to ? b : a;
-    const skipped = [...skips(a, b), ...skips(b, a)].sort((x, y) => x.from - y.from);
-    const ranges: Span[] = [];
-    let at = start.from;
-    for (const skip of skipped) {
-        if (skip.from > at) ranges.push({ from: at, to: skip.from });
-        at = Math.max(at, skip.to);
-    }
-    ranges.push({ from: at, to: end.to });
-    // A lead stays where its window still starts a range (once, when both regions have it).
-    const leads = [...a.leads, ...b.leads].filter(
-        (lead, index, all) =>
-            ranges.some((range) => range.from === lead.from) &&
-            all.findIndex((other) => other.from === lead.from) === index,
-    );
-    return {
-        from: start.from,
-        carried: start.carried,
-        to: end.to,
-        closed: end.closed,
-        ranges,
-        leads,
-    };
-};
-
-/** The parts of a region's span its parse skips that another region's doesn't read. */
-const skips = (region: Region, other: Region): Span[] => {
-    const found: Span[] = [];
-    for (let index = 1; index < region.ranges.length; index++) {
-        let from = region.ranges[index - 1]?.to ?? region.from;
-        const to = region.ranges[index]?.from ?? from;
-        for (const range of other.ranges) {
-            if (range.to <= from || to <= range.from) continue;
-            if (range.from > from) found.push({ from, to: range.from });
-            from = Math.max(from, range.to);
-        }
-        if (from < to) found.push({ from, to });
-    }
-    return found;
-};
-
-/** Whether a region's parse reads a span: one of its ranges holds it, past any lead. */
-const holds = (region: Region, span: Span): boolean =>
+/** Whether a region's parse reads a position: one of its ranges holds it, past any lead. */
+const holds = (region: Region, position: number): boolean =>
     region.ranges.some((range) => {
         const lead = region.leads.find((lead) => lead.from === range.from);
-        return (lead?.to ?? range.from) <= span.from && span.to <= range.to;
+        return (lead?.to ?? range.from) <= position && position <= range.to;
     });
 
 /**
@@ -1041,18 +956,16 @@ const regionAround = (state: EditorState, tree: Tree, range: Span): Region => {
     // The parse reads the window's context, then the window from its lead (or from the start).
     const context = inside?.context ?? [];
     const leads = inside?.leads ?? [];
-    const region = (to: number, closed: boolean): Region => ({
+    const region = (to: number): Region => ({
         from: context[0]?.from ?? start.from,
         carried: start.carried,
         to,
-        closed,
         ranges: [...context, { from: start.from, to }],
         leads,
     });
     const line = state.doc.lineAt(range.to);
-    if (window && window.to < line.to) return region(window.to, false);
+    if (window && window.to < line.to) return region(window.to);
     let last = line;
-    let closed = true;
     for (let count = 0; last.number < state.doc.lines; count++) {
         let next = state.doc.line(last.number + 1);
         // Whitespace under a hard break may go on the block (Lezer keeps it in some paragraphs).
@@ -1067,13 +980,10 @@ const regionAround = (state: EditorState, tree: Tree, range: Span): Region => {
         }
         if (!/^[ \t]+\S/.test(next.text) && last.number + 1 < next.number) break;
         if (!kept && isBlank(next.text)) break;
-        if (count >= REGION_LINES || next.to > line.to + REGION_AHEAD) {
-            closed = false;
-            break;
-        }
+        if (count >= REGION_LINES || next.to > line.to + REGION_AHEAD) break;
         last = next;
     }
-    return region(last.to, closed);
+    return region(last.to);
 };
 
 /** The leaf block that ends at or holds a position, if any. */
@@ -1282,9 +1192,10 @@ const regionAt = (
     from: number,
     line: number,
 ): (ParseStart & { window: boolean }) | null => {
-    const region = regionsOf(state).find((region) => region.from === from);
-    const range = region?.ranges.findLast((range) => range.from <= line);
-    if (!region || !range) return null;
+    const region = usedRegion(state);
+    if (region?.from !== from) return null;
+    const range = region.ranges.findLast((range) => range.from <= line);
+    if (!range) return null;
     const leads = region.leads.filter((lead) => lead.from === range.from);
     const carried = range.from === region.from ? [...region.carried, ...leads] : leads;
     // Not past a skip: a parse from the lead would lack the context the region read before it.
@@ -1293,12 +1204,8 @@ const regionAt = (
 
 /** The end of the window lead of the last tree `regionTree` built that holds a position, or it. */
 const leadEnd = (state: EditorState, position: number): number => {
-    for (const region of regionsOf(state)) {
-        for (const lead of region.leads) {
-            if (lead.from <= position && position < lead.to) return lead.to;
-        }
-    }
-    return position;
+    const leads = usedRegion(state)?.leads ?? [];
+    return leads.find((lead) => lead.from <= position && position < lead.to)?.to ?? position;
 };
 
 /**
@@ -1307,9 +1214,7 @@ const leadEnd = (state: EditorState, position: number): number => {
  * from lines before it.
  */
 export const isWindowStart = (state: EditorState, position: number): boolean => {
-    if (!regionsOf(state).some((region) => region.leads.some((lead) => lead.to === position))) {
-        return false;
-    }
+    if (!usedRegion(state)?.leads.some((lead) => lead.to === position)) return false;
     for (let node: SyntaxNode | null = treeAt(state, position).resolveInner(position, 1); node;) {
         if (node.name === "TableCell") return false;
         node = node.parent;
@@ -1323,29 +1228,25 @@ export const isWindowStart = (state: EditorState, position: number): boolean => 
  */
 export const readFromInsideLine = (state: EditorState, position: number): boolean => {
     const line = state.doc.lineAt(position);
-    return regionsOf(state).some(({ ranges }) =>
-        ranges.some(
-            (range) => line.from < range.from && range.from <= position && position <= range.to,
-        ),
+    const ranges = usedRegion(state)?.ranges ?? [];
+    return ranges.some(
+        (range) => line.from < range.from && range.from <= position && position <= range.to,
     );
 };
 
-/** The region parses of the last tree `regionTree` built for the document. */
-const regionsOf = (state: EditorState): Parsed[] => regions.get(state.doc)?.used ?? [];
+/** The region parse of the last tree `regionTree` built for the document. */
+const usedRegion = (state: EditorState): Parsed | null => regions.get(state.doc)?.used ?? null;
 
 /**
  * What a region parse of the last tree `regionTree` built puts in place of a span of the document
  * (a carried list marker, a window's lead), or null where it reads the document's text.
  */
 const carriedText = (state: EditorState, span: Span): string | null => {
-    for (const region of regionsOf(state)) {
-        for (const part of [...region.carried, ...region.leads]) {
-            if (part.from <= span.from && span.to <= part.to) {
-                return part.insert.slice(span.from - part.from, span.to - part.from);
-            }
-        }
-    }
-    return null;
+    const region = usedRegion(state);
+    const part = [...(region?.carried ?? []), ...(region?.leads ?? [])].find(
+        (part) => part.from <= span.from && span.to <= part.to,
+    );
+    return part?.insert.slice(span.from - part.from, span.to - part.from) ?? null;
 };
 
 /** Where a list item's marker sits on its first line, and the columns its content is indented. */

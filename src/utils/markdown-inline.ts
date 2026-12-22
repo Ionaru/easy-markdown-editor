@@ -256,8 +256,8 @@ export const quotePrefix = (text: string, isMark: (index: number) => boolean): n
 const treeCache = new WeakMap<Tree, WeakMap<EditorState["doc"], Map<string, unknown>>>();
 
 /**
- * A result for this tree and document, computed once per key: many cursors in one block then
- * scan it once.
+ * A result for this tree and document, computed once per key: every style the toolbar reads on an
+ * update shares it.
  */
 export const cached = <T>(state: EditorState, tree: Tree, key: string, compute: () => T): T => {
     let byDoc = treeCache.get(tree);

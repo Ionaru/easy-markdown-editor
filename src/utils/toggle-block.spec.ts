@@ -24,31 +24,6 @@ const getEditor = (document: string, selection?: { anchor: number; head?: number
         }),
     });
 
-const getMultiEditor = (document: string, ranges: [number, number][], main = 0) =>
-    new EditorView({
-        state: EditorState.create({
-            doc: document,
-            selection: EditorSelection.create(
-                ranges.map(([from, to]) => EditorSelection.range(from, to)),
-                main,
-            ),
-            extensions: [
-                markdown({
-                    base: markdownLanguage,
-                }),
-                EditorState.allowMultipleSelections.of(true),
-            ],
-        }),
-    });
-
-/** An editor with these ranges selected; one range runs without multiple selections allowed. */
-const getRangesEditor = (document: string, ranges: Range[]) => {
-    const [only] = ranges;
-    return ranges.length === 1 && only
-        ? getEditor(document, { anchor: only[0], head: only[1] })
-        : getMultiEditor(document, ranges);
-};
-
 /** Toggles twice: what reads active before and after the first click, its result, and the second's. */
 const expectToggle = (
     _name: string,
@@ -966,144 +941,44 @@ describe("a single-character style inside a doubled pair", () => {
     );
 });
 
-describe("multiple selection ranges", () => {
-    it.each<
-        [string, string, [number, number][], number, string, BlockMatch | null, string, number[][]]
-    >([
-        [
-            "two cursors, bold",
-            "a b",
-            [
-                [0, 0],
-                [2, 2],
-            ],
-            0,
-            "**",
-            null,
-            "**a** **b**",
-            [
-                [0, 5],
-                [6, 11],
-            ],
-        ],
-        [
-            "two selections, strikethrough",
-            "foo bar",
-            [
-                [0, 3],
-                [4, 7],
-            ],
-            0,
-            "~~",
-            null,
-            "~~foo~~ ~~bar~~",
-            [
-                [0, 7],
-                [8, 15],
-            ],
-        ],
-        [
-            "two italic words, both off",
-            "*a* *b*",
-            [
-                [1, 1],
-                [5, 5],
-            ],
-            0,
-            "*",
-            { from: 0, to: 3, content: "a" },
-            "a b",
-            [
-                [0, 0],
-                [2, 2],
-            ],
-        ],
-        [
-            "first range toggles off, second on",
-            "**a** b",
-            [
-                [3, 3],
-                [6, 6],
-            ],
-            0,
-            "**",
-            { from: 0, to: 5, content: "a" },
-            "a **b**",
-            [
-                [1, 1],
-                [2, 7],
-            ],
-        ],
-        [
-            "two cursors, code",
-            "x y",
-            [
-                [0, 0],
-                [2, 2],
-            ],
-            0,
-            "`",
-            null,
-            "`x` `y`",
-            [
-                [0, 3],
-                [4, 7],
-            ],
-        ],
-        [
-            "cursors on two lines",
-            "hello world\nfoo bar",
-            [
-                [8, 8],
-                [17, 17],
-            ],
-            0,
-            "*",
-            null,
-            "hello *world*\nfoo *bar*",
-            [
-                [6, 13],
-                [18, 23],
-            ],
-        ],
-        [
-            "main range is the second one",
-            "*a* b",
-            [
-                [1, 1],
-                [5, 5],
-            ],
-            1,
-            "*",
-            null,
-            "a *b*",
-            [
-                [0, 0],
-                [2, 5],
-            ],
-        ],
-    ])(
-        "must toggle every range on its own (%s)",
-        (_name, document, ranges, main, style, expectedCheck, expectedDoc, expectedRanges) => {
-            expect.assertions(3);
+describe("several selections", () => {
+    it("must toggle the main selection only and keep the others", () => {
+        expect.assertions(3);
 
-            const editor = getMultiEditor(document, ranges, main);
-            expect(checkBlock(editor, style)).toEqual(expectedCheck);
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
-                expectedRanges,
-            );
-        },
-    );
-
+        // The editor allows one selection; an extension could still allow more.
+        const editor = new EditorView({
+            state: EditorState.create({
+                doc: "one two three",
+                selection: EditorSelection.create(
+                    [
+                        EditorSelection.cursor(1),
+                        EditorSelection.cursor(5),
+                        EditorSelection.cursor(9),
+                    ],
+                    1,
+                ),
+                extensions: [
+                    markdown({ base: markdownLanguage }),
+                    EditorState.allowMultipleSelections.of(true),
+                ],
+            }),
+        });
+        toggleBlock(editor, "**");
+        expect(editor.state.doc.toString()).toBe("one **two** three");
+        expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+            [1, 1],
+            [4, 11],
+            [13, 13],
+        ]);
+        expect(checkBlock(editor, "**")).toEqual({ from: 4, to: 11, content: "two" });
+    });
     it.each<[string, string, number, BlockMatch | null, string, number, number]>([
         ["cursor after a word", "a b", 1, null, "*a* b", 0, 3],
         ["cursor in italic", "*a*", 1, { from: 0, to: 3, content: "a" }, "a", 0, 0],
         ["cursor inside an empty bold pair", "****", 2, null, "******", 3, 3],
         ["cursor after trailing space", "hello ", 6, null, "hello **", 7, 7],
     ])(
-        "must not change a single range (%s)",
+        "must toggle italic with a %s",
         (_name, document, anchor, expectedCheck, expectedDoc, from, to) => {
             expect.assertions(4);
 
@@ -1652,234 +1527,49 @@ describe("styling per block", () => {
     );
 });
 
-describe("overlapping ranges", () => {
+describe("cursors and selections at markup edges", () => {
     it.each<
         [
             string,
             string,
-            [number, number][],
-            number,
+            [number, number],
             string,
             [number, number] | null,
             string,
-            number[][],
+            [number, number],
         ]
     >([
-        [
-            "a cursor and a selection inside an empty bold pair",
-            "**",
-            [
-                [1, 2],
-                [1, 1],
-            ],
-            0,
-            "_",
-            null,
-            "_**_",
-            [[0, 4]],
-        ],
-        [
-            "cursors and a selection around an entity and a code span start",
-            "`--&amp;",
-            [
-                [2, 2],
-                [5, 5],
-                [6, 8],
-            ],
-            0,
-            "*",
-            null,
-            "`-**-*&amp;*",
-            [
-                [3, 3],
-                [5, 12],
-            ],
-        ],
-        [
-            "cursors and a selection around an entity, bold",
-            "`--&amp;",
-            [
-                [2, 2],
-                [5, 5],
-                [6, 8],
-            ],
-            0,
-            "**",
-            null,
-            "`-****-**&amp;**",
-            [
-                [4, 4],
-                [7, 16],
-            ],
-        ],
-        [
-            "cursors and a selection around an entity, underscore",
-            "`--&amp;",
-            [
-                [2, 2],
-                [5, 5],
-                [6, 8],
-            ],
-            0,
-            "_",
-            null,
-            "`-__-_&amp;_",
-            [
-                [3, 3],
-                [5, 12],
-            ],
-        ],
-        [
-            "two cursors in one word, italic",
-            "hello world",
-            [
-                [1, 1],
-                [3, 3],
-            ],
-            0,
-            "*",
-            null,
-            "*hello* world",
-            [[0, 7]],
-        ],
-        [
-            "two cursors in one word, bold",
-            "hello world",
-            [
-                [1, 1],
-                [3, 3],
-            ],
-            0,
-            "**",
-            null,
-            "**hello** world",
-            [[0, 9]],
-        ],
-        [
-            "cursors in a link's text and its URL, bold",
-            "[foo](u) x",
-            [
-                [2, 2],
-                [6, 6],
-            ],
-            0,
-            "**",
-            null,
-            "**[foo](u)** x",
-            [[0, 12]],
-        ],
-        [
-            "a selection and a cursor around a code span, italic",
-            "a `b` c",
-            [
-                [0, 3],
-                [4, 4],
-            ],
-            0,
-            "*",
-            null,
-            "*a `b`* c",
-            [[0, 7]],
-        ],
-        [
-            "three selections in one word, bold",
-            "banana split",
-            [
-                [1, 2],
-                [3, 4],
-                [5, 6],
-            ],
-            0,
-            "**",
-            null,
-            "**banana** split",
-            [[0, 10]],
-        ],
-        [
-            "two cursors around punctuation, bold",
-            "foo, bar",
-            [
-                [1, 1],
-                [4, 4],
-            ],
-            0,
-            "**",
-            null,
-            "**foo,** bar",
-            [[0, 8]],
-        ],
-        [
-            "a cursor reads italic, an overlapping selection does not",
-            "x *a* y *b* z",
-            [
-                [2, 2],
-                [3, 7],
-            ],
-            0,
-            "*",
-            [2, 5],
-            "x *a y* *b* z",
-            [[2, 7]],
-        ],
-        [
-            "must not change: a cursor after a word",
-            "a b",
-            [[1, 1]],
-            0,
-            "*",
-            null,
-            "*a* b",
-            [[0, 3]],
-        ],
+        ["must not change: a cursor after a word", "a b", [1, 1], "*", null, "*a* b", [0, 3]],
         [
             "must not change: a cursor after a trailing space",
             "hello ",
-            [[6, 6]],
-            0,
+            [6, 6],
             "*",
             null,
             "hello **",
-            [[7, 7]],
+            [7, 7],
         ],
         [
             "must not change: a cursor touching a cell's text",
             "| a | b |\n| - | - |\n| cell | x |",
-            [[22, 22]],
-            0,
+            [22, 22],
             "**",
             null,
             "| a | b |\n| - | - |\n| **cell** | x |",
-            [[22, 30]],
-        ],
-        [
-            "must not change: two cursors in two words",
-            "a b",
-            [
-                [0, 0],
-                [2, 2],
-            ],
-            0,
-            "**",
-            null,
-            "**a** **b**",
-            [
-                [0, 5],
-                [6, 11],
-            ],
+            [22, 30],
         ],
     ])(
-        "must toggle overlapping ranges as one (%s)",
-        (_name, document, ranges, main, style, expectedCheck, expectedDoc, expectedRanges) => {
+        "must toggle %s",
+        (_name, document, [anchor, head], style, expectedCheck, expectedDoc, expectedSelection) => {
             expect.assertions(3);
 
-            const editor = getMultiEditor(document, ranges, main);
+            const editor = getEditor(document, { anchor, head });
             const result = checkBlock(editor, style);
             expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
-                expectedRanges,
-            );
+            const { main } = editor.state.selection;
+            expect([main.from, main.to]).toEqual(expectedSelection);
         },
     );
 });
@@ -2047,40 +1737,6 @@ describe("marker forms and code spans", () => {
             expect(editor.state.doc.toString()).toBe(expectedDoc);
             expect(editor.state.selection.main.from).toBe(from);
             expect(editor.state.selection.main.to).toBe(to);
-        },
-    );
-
-    it.each<
-        [string, string, [number, number][], string, [number, number] | null, string, number[][]]
-    >([
-        [
-            "cursors in two words",
-            "a b",
-            [
-                [0, 0],
-                [2, 2],
-            ],
-            "**",
-            null,
-            "**a** **b**",
-            [
-                [0, 5],
-                [6, 11],
-            ],
-        ],
-    ])(
-        "must toggle several ranges (%s)",
-        (_name, document, ranges, style, expectedCheck, expectedDoc, expectedRanges) => {
-            expect.assertions(3);
-
-            const editor = getMultiEditor(document, ranges);
-            const result = checkBlock(editor, style);
-            expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
-                expectedRanges,
-            );
         },
     );
 });
@@ -2359,50 +2015,6 @@ describe("merging and escaping in new pairs", () => {
             expect(editor.state.selection.main.to).toBe(to);
         },
     );
-
-    it.each<[string, string, [number, number][], string, string, number[][]]>([
-        [
-            "literal marker run is escaped, not joined",
-            "~~def() )- x",
-            [
-                [4, 4],
-                [9, 10],
-            ],
-            "~~",
-            "\\~\\~~~def~~() ~~)-~~ x",
-            [
-                [4, 11],
-                [14, 20],
-            ],
-        ],
-        [
-            "cursors in two words",
-            "a b",
-            [
-                [0, 0],
-                [2, 2],
-            ],
-            "**",
-            "**a** **b**",
-            [
-                [0, 5],
-                [6, 11],
-            ],
-        ],
-    ])(
-        "must merge and escape several ranges (%s)",
-        (_name, document, ranges, style, expectedDoc, expectedRanges) => {
-            expect.assertions(3);
-
-            const editor = getMultiEditor(document, ranges);
-            expect(checkBlock(editor, style)).toBeNull();
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
-                expectedRanges,
-            );
-        },
-    );
 });
 
 describe("custom markers", () => {
@@ -2563,141 +2175,6 @@ describe("custom markers", () => {
             expect(editor.state.doc.toString()).toBe(expectedDoc);
             expect(editor.state.selection.main.from).toBe(from);
             expect(editor.state.selection.main.to).toBe(to);
-        },
-    );
-
-    it.each<[string, string, [number, number][], string, number[][]]>([
-        [
-            "a cursor and a selection around a tag join into one pair",
-            "bc</b>bc-",
-            [
-                [5, 5],
-                [8, 9],
-            ],
-            "==bc</b>bc-==",
-            [[0, 13]],
-        ],
-    ])(
-        "must pair custom markers by their text with several ranges (%s)",
-        (_name, document, ranges, expectedDoc, expectedRanges) => {
-            expect.assertions(3);
-
-            const editor = getMultiEditor(document, ranges);
-            expect(checkBlock(editor, "==")).toBeNull();
-            toggleBlock(editor, "==");
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
-                expectedRanges,
-            );
-        },
-    );
-});
-
-describe("ranges whose changes interact", () => {
-    it.each<[string, string, [number, number][], string, string, number[][]]>([
-        [
-            "a code-span backtick and an entity beside two cursors",
-            "`--&amp;",
-            [
-                [2, 2],
-                [5, 5],
-                [6, 8],
-            ],
-            "~~",
-            "`-~~-&amp;~~",
-            [[2, 12]],
-        ],
-        [
-            "two cursors and a selected underscore next to a backtick",
-            "a&amp;-_`_ ",
-            [
-                [1, 1],
-                [2, 2],
-                [9, 10],
-            ],
-            "_",
-            "_a&amp;_-_`_ ",
-            [
-                [0, 8],
-                [9, 12],
-            ],
-        ],
-        [
-            "a cursor in a tag and a selected dash join into one pair",
-            "**</b>.-_ ",
-            [
-                [3, 3],
-                [7, 8],
-            ],
-            "*",
-            "***</b>.-*_ ",
-            [[2, 10]],
-        ],
-        [
-            "a cursor in a word and a selected dash join into one italic pair",
-            "**def() )- _)",
-            [
-                [4, 4],
-                [9, 10],
-            ],
-            "*",
-            "***def() )-* _)",
-            [[2, 12]],
-        ],
-        [
-            "a cursor and a selected dash that keep their own pairs once the stray underscores are escaped",
-            "__def() )-_)",
-            [
-                [4, 4],
-                [9, 10],
-            ],
-            "__",
-            "\\_\\___def__() __)-_)__",
-            [
-                [4, 11],
-                [14, 22],
-            ],
-        ],
-        [
-            "the same after other text before the pair",
-            "x __ab cd) )-_)",
-            [
-                [5, 5],
-                [12, 13],
-            ],
-            "__",
-            "x \\_\\___ab__ cd) __)-_)__",
-            [
-                [6, 12],
-                [17, 25],
-            ],
-        ],
-        [
-            "ranges that do not interact keep their own pairs",
-            "a b",
-            [
-                [0, 0],
-                [2, 2],
-            ],
-            "**",
-            "**a** **b**",
-            [
-                [0, 5],
-                [6, 11],
-            ],
-        ],
-    ])(
-        "must plan each range as alone and join pairs that interfere (%s)",
-        (_name, document, ranges, style, expectedDoc, expectedRanges) => {
-            expect.assertions(3);
-
-            const editor = getMultiEditor(document, ranges);
-            expect(checkBlock(editor, style)).toBeNull();
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
-                expectedRanges,
-            );
         },
     );
 });
@@ -2922,27 +2399,6 @@ describe("toggling off keeps the cursor", () => {
         },
     );
 
-    it("must leave every cursor where it was when two bold words come off", () => {
-        expect.assertions(3);
-
-        const editor = getMultiEditor(
-            "**ab** and **cd**",
-            [
-                [3, 3],
-                [14, 14],
-            ],
-            0,
-        );
-        const match = checkBlock(editor, "**");
-        expect(match ? [match.from, match.to] : null).toEqual([0, 6]);
-        toggleBlock(editor, "**");
-        expect(editor.state.doc.toString()).toBe("ab and cd");
-        expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
-            [1, 1],
-            [8, 8],
-        ]);
-    });
-
     it.each<[string, string, number, number, string, string, number, number]>([
         ["a cursor after a word", "a b", 1, 1, "*", "*a* b", 0, 3],
         ["a selection of a word", "foo bar", 4, 7, "~~", "foo ~~bar~~", 4, 11],
@@ -3119,126 +2575,106 @@ describe("selection direction", () => {
         [
             string,
             string,
-            [number, number][],
+            [number, number],
             string,
             BlockMatch | null,
             string,
-            [number, number][],
+            [number, number],
             boolean,
         ]
     >([
         [
             "a backward word selection with bold",
             "one two three",
-            [[7, 4]],
+            [7, 4],
             "**",
             null,
             "one **two** three",
-            [[11, 4]],
+            [11, 4],
             true,
         ],
         [
             "a backward word selection with code",
             "one two three",
-            [[7, 4]],
+            [7, 4],
             "`",
             null,
             "one `two` three",
-            [[9, 4]],
-            true,
-        ],
-        [
-            "two backward ranges with italic",
-            "one two three",
-            [
-                [3, 0],
-                [13, 8],
-            ],
-            "*",
-            null,
-            "*one* two *three*",
-            [
-                [5, 0],
-                [17, 10],
-            ],
+            [9, 4],
             true,
         ],
         [
             "a backward range inside a word that widens to the word",
             "one two three",
-            [[6, 5]],
+            [6, 5],
             "**",
             null,
             "one **two** three",
-            [[11, 4]],
+            [11, 4],
             true,
         ],
         [
             "a backward range over two blocks",
             "one\n\ntwo",
-            [[8, 1]],
+            [8, 1],
             "*",
             null,
             "*one*\n\n*two*",
-            [[12, 0]],
+            [12, 0],
             true,
         ],
         [
             "a forward word selection with bold",
             "one two three",
-            [[4, 7]],
+            [4, 7],
             "**",
             null,
             "one **two** three",
-            [[4, 11]],
+            [4, 11],
             true,
         ],
         [
             "a cursor in a word with bold",
             "one two three",
-            [[5, 5]],
+            [5, 5],
             "**",
             null,
             "one **two** three",
-            [[4, 11]],
+            [4, 11],
             true,
         ],
         [
             "removing bold from a backward selection",
             "one **two** three",
-            [[11, 4]],
+            [11, 4],
             "**",
             { from: 4, to: 11, content: "two" },
             "one two three",
-            [[7, 4]],
+            [7, 4],
             false,
         ],
         [
             "removing bold from a forward selection",
             "one **two** three",
-            [[4, 11]],
+            [4, 11],
             "**",
             { from: 4, to: 11, content: "two" },
             "one two three",
-            [[4, 7]],
+            [4, 7],
             false,
         ],
     ])(
-        "must keep the direction of the ranges for %s",
-        (_name, document, ranges, style, before, expected, expectedRanges, active) => {
-            expect.assertions(expectedRanges.length * 2 + 5);
+        "must keep the direction of %s",
+        (_name, document, [anchor, head], style, before, expected, expectedSelection, active) => {
+            expect.assertions(5);
 
-            const editor = getRangesEditor(document, ranges);
+            const editor = getEditor(document, { anchor, head });
             expect(checkBlock(editor, style)).toEqual(before);
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expected);
-            expect(editor.state.selection.ranges).toHaveLength(expectedRanges.length);
-            for (const [index, [anchor, head]] of expectedRanges.entries()) {
-                const range = editor.state.selection.ranges[index];
-                expect(range?.anchor).toBe(anchor);
-                expect(range?.head).toBe(head);
-            }
+            const { main } = editor.state.selection;
+            expect([main.anchor, main.head]).toEqual(expectedSelection);
             if (active) {
                 expect(checkBlock(editor, style)).not.toBeNull();
             } else {
@@ -3650,208 +3086,9 @@ describe("unmatched brackets", () => {
             expect(editor.state.doc.toString()).toBe(document);
         },
     );
-
-    it.each<[string, string, [number, number][], string, string, [number, number][]]>([
-        [
-            "ranges among stray stars (strikethrough)",
-            "a*b c*d e*",
-            [
-                [5, 5],
-                [9, 10],
-            ],
-            "~~",
-            "~~a*b c*d e*~~",
-            [[0, 14]],
-        ],
-        [
-            "ranges among stray stars (underscores)",
-            "2*3 x*y *",
-            [
-                [5, 5],
-                [8, 9],
-            ],
-            "__",
-            "__2*3 x*y *__",
-            [[0, 13]],
-        ],
-    ])(
-        "must wrap the whole run for %s so that it reads and restores",
-        (_name, document, ranges, style, expectedDocument, expectedRanges) => {
-            expect.assertions(5);
-
-            const editor = getMultiEditor(document, ranges);
-            expect(checkBlock(editor, style)).toBeNull();
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
-                expectedRanges,
-            );
-            expect(checkBlock(editor, style)).not.toBeNull();
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(document);
-        },
-    );
 });
 
-describe("joined targets of several ranges", () => {
-    it.each<[string, string, Range[], string, Span, string, Range[], string]>([
-        [
-            "cursors and a selection among stray stars (emphasis)",
-            "b  *-)é",
-            [
-                [2, 2],
-                [3, 4],
-                [5, 6],
-            ],
-            "_",
-            null,
-            "b  _*-)é_",
-            [[3, 9]],
-            "b  *-)é",
-        ],
-        [
-            "cursors and a selection among stray stars (strong)",
-            "😀  c;c&",
-            [
-                [3, 3],
-                [5, 5],
-                [7, 8],
-            ],
-            "*",
-            null,
-            "😀  *c;c&*",
-            [[4, 10]],
-            "😀  c;c&",
-        ],
-        [
-            "five ranges among stray stars (strikethrough)",
-            "2*b*u a~~*a** x*~x",
-            [
-                [2, 2],
-                [4, 4],
-                [8, 9],
-                [11, 11],
-                [16, 17],
-            ],
-            "~~",
-            null,
-            "~~2*b*u a\\~\\~*a** x*\\~x~~",
-            [[0, 25]],
-            "2*b*u a\\~\\~*a** x*\\~x",
-        ],
-        [
-            "a code span that stays so that its backtick cannot close the new code",
-            "``>`-``é`",
-            [
-                [4, 4],
-                [8, 9],
-            ],
-            "`",
-            [0, 7],
-            "``>`-``é`` ` ``",
-            [
-                [0, 7],
-                [8, 15],
-            ],
-            "\\>`-é`",
-        ],
-        [
-            "a removal that would break the pair of another range",
-            "~*~~\n\\e*",
-            [
-                [2, 3],
-                [5, 5],
-                [6, 7],
-            ],
-            "~~",
-            [0, 3],
-            "~*~~\n~~\\e*~~",
-            [
-                [0, 3],
-                [5, 12],
-            ],
-            "*~\n\\e*",
-        ],
-        [
-            "nine ranges over three lines (strikethrough)",
-            "a;é~x\n😀 😀\nc)m 😀 ~~~==",
-            [
-                [1, 1],
-                [2, 3],
-                [4, 5],
-                [6, 6],
-                [9, 9],
-                [12, 12],
-                [14, 15],
-                [18, 18],
-                [23, 24],
-            ],
-            "~~",
-            null,
-            "~~a~~;~~é~~\\~~~x~~\n~~😀~~ ~~😀~~\n~~c~~)~~m~~ ~~😀~~ ~~\\~\\~\\~==~~",
-            [
-                [0, 5],
-                [6, 11],
-                [13, 18],
-                [19, 25],
-                [26, 32],
-                [33, 38],
-                [39, 44],
-                [45, 51],
-                [52, 64],
-            ],
-            "a;é\\~x\n😀 😀\nc)m 😀 \\~\\~\\~==",
-        ],
-        [
-            "three ranges around a stray closer (emphasis)",
-            "😀~~c ~~*~~ 2😀é<b>",
-            [
-                [8, 9],
-                [12, 13],
-                [18, 18],
-            ],
-            "*",
-            null,
-            "*😀~~c ~~\\*~~ 2😀é<b>*",
-            [[0, 22]],
-            "😀~~c ~~\\*~~ 2😀é<b>",
-        ],
-    ])(
-        "must join the targets for %s so that every range reads and it restores",
-        (
-            _name,
-            document,
-            ranges,
-            style,
-            expectedCheck,
-            expectedDocument,
-            expectedRanges,
-            expectedAgain,
-        ) => {
-            expect.assertions(5 + expectedRanges.length);
-
-            const editor = getMultiEditor(document, ranges);
-            const before = checkBlock(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
-                expectedRanges,
-            );
-            for (const [from, to] of expectedRanges) {
-                const single = getEditor(expectedDocument, { anchor: from, head: to });
-                expect(checkBlock(single, style)).not.toBeNull();
-            }
-            expect(checkBlock(editor, style)).not.toBeNull();
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedAgain);
-        },
-    );
-
+describe("selections over stray markers", () => {
     it.each<[string, string, Range, string, string, Range, string]>([
         [
             "a selection spanning stray stars (strikethrough)",
@@ -3897,28 +3134,6 @@ describe("joined targets of several ranges", () => {
             expect(editor.state.doc.toString()).toBe(expectedAgain);
         },
     );
-
-    it("must not join ranges that do not interact", () => {
-        expect.assertions(5);
-
-        const editor = getMultiEditor("`a` b c", [
-            [1, 1],
-            [6, 6],
-        ]);
-        const before = checkBlock(editor, "`");
-        expect(before === null ? null : [before.from, before.to]).toEqual([0, 3]);
-
-        toggleBlock(editor, "`");
-        expect(editor.state.doc.toString()).toBe("a b `c`");
-        expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
-            [0, 0],
-            [4, 7],
-        ]);
-
-        toggleBlock(editor, "`");
-        expect(editor.state.doc.toString()).toBe("`a` b c");
-        expect(editor.state.selection.ranges).toHaveLength(2);
-    });
 
     it("must escape the loose run of a configured marker instead of a whole-line wrap", () => {
         expect.assertions(3);
@@ -4653,84 +3868,6 @@ describe("pairs that never render", () => {
             expect(checkBlock(editor, style)).toBeNull();
         },
     );
-
-    it.each<
-        [
-            string,
-            string,
-            [number, number][],
-            string,
-            { from: number; to: number } | null,
-            string,
-            [number, number][],
-            string,
-        ]
-    >([
-        [
-            "a range that gets nothing next to a range that gets a pair",
-            "*a*😀_*/* x",
-            [
-                [11, 11],
-                [0, 0],
-            ],
-            "**",
-            null,
-            "*a*😀_*/* **x**",
-            [
-                [0, 0],
-                [10, 15],
-            ],
-            "*a*😀_*/* x",
-        ],
-        [
-            "a range that gets nothing next to a pair coming off",
-            "***(*=**f**😀*😀",
-            [
-                [6, 11],
-                [14, 14],
-            ],
-            "**",
-            { from: 6, to: 11 },
-            "***(*=f😀*😀",
-            [
-                [6, 7],
-                [10, 10],
-            ],
-            "***(*=**f**😀*😀",
-        ],
-    ])(
-        "must handle %s",
-        (
-            _name,
-            document,
-            ranges,
-            style,
-            expectedBefore,
-            expectedDocument,
-            expectedRanges,
-            expectedAgain,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getMultiEditor(document, ranges);
-            const before = checkBlock(editor, style);
-            if (expectedBefore === null) {
-                expect(before).toBeNull();
-            } else {
-                expect(before).toMatchObject(expectedBefore);
-            }
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect(editor.state.selection.ranges.map(({ from, to }) => [from, to])).toEqual(
-                expectedRanges,
-            );
-            expect(checkBlock(editor, style) === null).toBe(expectedBefore !== null);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedAgain);
-        },
-    );
 });
 
 describe("table header rows", () => {
@@ -4968,59 +4105,45 @@ describe("shared markers read through an outer span", () => {
         [
             string,
             string,
-            [number, number][],
+            [number, number],
             string,
             [number, number] | null,
             string,
-            [number, number][],
+            [number, number],
             boolean,
             string,
         ]
     >([
         [
-            "two ranges where the second would share a marker inside an outer bold",
-            "a**/2_ f**",
-            [
-                [0, 0],
-                [4, 6],
-            ],
-            "__",
-            null,
-            "__a**/2___ f**",
-            [[0, 10]],
-            true,
-            "a**/2_ f**",
-        ],
-        [
             "one range sharing a marker inside an outer bold",
             "a**/2_ f**",
-            [[4, 6]],
+            [4, 6],
             "__",
             null,
             "a**/__2___ f**",
-            [[4, 10]],
+            [4, 10],
             true,
             "a**/2_ f**",
         ],
         [
             "one range read through the bold around it",
             "**a 2_ b**",
-            [[4, 6]],
+            [4, 6],
             "__",
             [0, 10],
             "a 2_ b",
-            [[2, 4]],
+            [2, 4],
             false,
             "a __2___ b",
         ],
         [
             "a cursor after a token of marker characters",
             "~*",
-            [[2, 2]],
+            [2, 2],
             "**",
             null,
             "**~\\***",
-            [[0, 7]],
+            [0, 7],
             true,
             "~\\*",
         ],
@@ -5029,25 +4152,24 @@ describe("shared markers read through an outer span", () => {
         (
             _name,
             document,
-            ranges,
+            [anchor, head],
             style,
             expectedCheck,
             expectedDoc,
-            expectedRanges,
+            expectedSelection,
             expectedActive,
             expectedAgain,
         ) => {
             expect.assertions(5);
 
-            const editor = getMultiEditor(document, ranges);
+            const editor = getEditor(document, { anchor, head });
             const before = checkBlock(editor, style);
             expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
-                expectedRanges,
-            );
+            const { main } = editor.state.selection;
+            expect([main.from, main.to]).toEqual(expectedSelection);
             expect(checkBlock(editor, style) !== null).toBe(expectedActive);
 
             toggleBlock(editor, style);
@@ -5057,177 +4179,108 @@ describe("shared markers read through an outer span", () => {
 });
 
 describe("empty code pairs and fences", () => {
-    it.each<
-        [string, string, [number, number][], string, string, [number, number][], boolean, string]
-    >([
-        [
-            "two cursors whose code pairs cannot pair with each other",
-            "a  *b*  c",
-            [
-                [2, 2],
-                [7, 7],
-            ],
-            "`",
-            "a `` *b* ```` c",
-            [
-                [3, 3],
-                [11, 11],
-            ],
-            true,
-            "a  *b*  c",
-        ],
-        [
-            "two cursors whose code pairs around plain text still pair",
-            "a  b  c",
-            [
-                [2, 2],
-                [5, 5],
-            ],
-            "`",
-            "a `` b `` c",
-            [
-                [3, 3],
-                [8, 8],
-            ],
-            true,
-            "a  b  c",
-        ],
+    it.each<[string, string, [number, number], string, string, [number, number], boolean, string]>([
         [
             "a cursor at the end of a stray code run",
             "``c ",
-            [[4, 4]],
+            [4, 4],
             "`",
             "``c ````",
-            [[6, 6]],
+            [6, 6],
             true,
             "``c ",
         ],
         [
             "a cursor before a backslash line that would open a tilde fence",
             "\\ x",
-            [[0, 0]],
+            [0, 0],
             "~~",
             "~~\\ x~~",
-            [[0, 7]],
+            [0, 7],
             true,
             "\\ x",
         ],
         [
             "a cursor before a backslash in a list item that would open a tilde fence",
             "- \\ x",
-            [[2, 2]],
+            [2, 2],
             "~~",
             "- ~~\\ x~~",
-            [[2, 9]],
+            [2, 9],
             true,
             "- \\ x",
         ],
         [
             "a cursor before a backslash line with a stray code run on a later line",
             "\\ a\n``b``",
-            [[0, 0]],
+            [0, 0],
             "`",
             "`\\ a`\n``b``",
-            [[0, 5]],
+            [0, 5],
             true,
             "\\ a\n``b``",
         ],
         [
             "a code cursor before a closed code run",
             "a `` b",
-            [[1, 1]],
+            [1, 1],
             "`",
             "`a` `` b",
-            [[0, 3]],
+            [0, 3],
             true,
             "a `` b",
         ],
         [
             "a strikethrough cursor after leading spaces",
             "  ,",
-            [[1, 1]],
+            [1, 1],
             "~~",
             "  ~~,~~",
-            [[2, 7]],
+            [2, 7],
             true,
             "  ,",
         ],
         [
             "an empty pair on a blank line between two code runs",
             "`\n\n`",
-            [[2, 2]],
+            [2, 2],
             "*",
             "`\n\n`",
-            [[2, 2]],
+            [2, 2],
             false,
             "`\n\n`",
         ],
         [
             "an empty configured pair inside a backtick run",
             "``",
-            [[1, 1]],
+            [1, 1],
             "==",
             "``",
-            [[1, 1]],
+            [1, 1],
             false,
             "``",
-        ],
-        [
-            "two underscore pairs that escape one character once",
-            "😀_é f_",
-            [
-                [0, 2],
-                [4, 4],
-            ],
-            "_",
-            "_😀_\\__é_ f_",
-            [
-                [0, 4],
-                [6, 9],
-            ],
-            true,
-            "😀\\_é f_",
-        ],
-        [
-            "three ranges each keeping their own bold pair",
-            "****c😀~;*<x*",
-            [
-                [5, 5],
-                [8, 9],
-                [11, 12],
-            ],
-            "**",
-            "******c**😀~;*<**x***",
-            [
-                [4, 9],
-                [12, 13],
-                [15, 20],
-            ],
-            true,
-            "****c😀~;*<x*",
         ],
     ])(
         "must toggle %s",
         (
             _name,
             document,
-            ranges,
+            [anchor, head],
             style,
             expectedDoc,
-            expectedRanges,
+            expectedSelection,
             expectedActive,
             expectedAgain,
         ) => {
             expect.assertions(5);
 
-            const editor = getRangesEditor(document, ranges);
+            const editor = getEditor(document, { anchor, head });
             expect(checkBlock(editor, style)).toBeNull();
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
-                expectedRanges,
-            );
+            const { main } = editor.state.selection;
+            expect([main.from, main.to]).toEqual(expectedSelection);
             expect(checkBlock(editor, style) !== null).toBe(expectedActive);
 
             toggleBlock(editor, style);
@@ -5237,96 +4290,94 @@ describe("empty code pairs and fences", () => {
 });
 
 describe("open fences, task text and empty cells", () => {
-    it.each<
-        [string, string, [number, number][], string, string, [number, number][], boolean, string]
-    >([
+    it.each<[string, string, [number, number], string, string, [number, number], boolean, string]>([
         [
             "a cursor on the empty last line of an unclosed backtick fence",
             "```js\nlet a\n",
-            [[12, 12]],
+            [12, 12],
             "**",
             "```js\nlet a\n",
-            [[12, 12]],
+            [12, 12],
             false,
             "```js\nlet a\n",
         ],
         [
             "a cursor on the empty last line of an unclosed bare fence",
             "```\nx\n",
-            [[6, 6]],
+            [6, 6],
             "*",
             "```\nx\n",
-            [[6, 6]],
+            [6, 6],
             false,
             "```\nx\n",
         ],
         [
             "a cursor in a task marker whose text starts on the next line",
             "- [ ] \n  buy milk",
-            [[2, 2]],
+            [2, 2],
             "**",
             "- [ ] \n  **buy** milk",
-            [[9, 16]],
+            [9, 16],
             true,
             "- [ ] \n  buy milk",
         ],
         [
             "a cursor at the start of a task whose text starts on the next line",
             "- [ ] \n  ab cd",
-            [[0, 0]],
+            [0, 0],
             "**",
             "- [ ] \n  **ab** cd",
-            [[9, 15]],
+            [9, 15],
             true,
             "- [ ] \n  ab cd",
         ],
         [
             "a task marker with trailing spaces and text on the next line",
             "- [ ]   \n  2 \n",
-            [[4, 4]],
+            [4, 4],
             "_",
             "- [ ]   \n  _2_ \n",
-            [[11, 14]],
+            [11, 14],
             true,
             "- [ ]   \n  2 \n",
         ],
         [
             "a cursor in a table row of one pipe and padding",
             "| x |\n|---|\n|   \n| ( |",
-            [[12, 12]],
+            [12, 12],
             "__",
             "| x |\n|---|\n|____   \n| ( |",
-            [[15, 15]],
+            [15, 15],
             true,
             "| x |\n|---|\n|   \n| ( |",
         ],
         [
             "a cursor on the line after a closed fence",
             "```\nx\n```\n",
-            [[10, 10]],
+            [10, 10],
             "*",
             "```\nx\n```\n**",
-            [[11, 11]],
+            [11, 11],
             true,
             "```\nx\n```\n",
         ],
         [
             "a cursor at the start of a task with text on its own line",
             "- [ ] buy",
-            [[0, 0]],
+            [0, 0],
             "**",
             "- [ ] **buy**",
-            [[6, 13]],
+            [6, 13],
             true,
             "- [ ] buy",
         ],
         [
             "a cursor in an empty table cell after other cells",
             "| a | b |\n|---|---|\n| 1 |  |",
-            [[25, 25]],
+            [25, 25],
             "**",
             "| a | b |\n|---|---|\n| 1 |****  |",
-            [[27, 27]],
+            [27, 27],
             true,
             "| a | b |\n|---|---|\n| 1 |  |",
         ],
@@ -5335,23 +4386,22 @@ describe("open fences, task text and empty cells", () => {
         (
             _name,
             document,
-            ranges,
+            [anchor, head],
             style,
             expectedDoc,
-            expectedRanges,
+            expectedSelection,
             expectedActive,
             expectedAgain,
         ) => {
             expect.assertions(5);
 
-            const editor = getRangesEditor(document, ranges);
+            const editor = getEditor(document, { anchor, head });
             expect(checkBlock(editor, style)).toBeNull();
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
-                expectedRanges,
-            );
+            const { main } = editor.state.selection;
+            expect([main.from, main.to]).toEqual(expectedSelection);
             expect(checkBlock(editor, style) !== null).toBe(expectedActive);
 
             toggleBlock(editor, style);
@@ -5888,147 +4938,54 @@ describe("very long lines", () => {
     );
 });
 
-describe("blank-line empty pairs with several ranges", () => {
+describe("empty code pairs on blank lines", () => {
     it.each<
         [
             name: string,
             document: string,
-            ranges: [number, number][],
+            selection: [number, number],
             style: string,
             match: [number, number] | null,
             expectedDoc: string,
-            expectedRanges: [number, number][],
+            expectedSelection: [number, number],
             activeAfter: boolean,
             doc2: string,
         ]
     >([
         [
-            "a code span and the blank line below it",
-            "`a`` b`\n\nc",
-            [
-                [1, 1],
-                [8, 8],
-            ],
-            "`",
-            [0, 7],
-            "`a`` b`\n``\nc",
-            [
-                [0, 7],
-                [9, 9],
-            ],
-            true,
-            "a`` b\n\nc",
-        ],
-        [
-            "the blank line before the code span in the selection order",
-            "`a`` b`\n\nc",
-            [
-                [8, 8],
-                [1, 1],
-            ],
-            "`",
-            null,
-            "`a`` b`\n``\nc",
-            [
-                [0, 7],
-                [9, 9],
-            ],
-            true,
-            "a`` b\n\nc",
-        ],
-        [
-            "a code span in a list item and the bare marker line below it",
-            "- `a`` b`\n-\nc",
-            [
-                [3, 3],
-                [11, 11],
-            ],
-            "`",
-            [2, 9],
-            "- `a`` b`\n-``\nc",
-            [
-                [2, 9],
-                [12, 12],
-            ],
-            true,
-            "- a`` b\n-\nc",
-        ],
-        [
-            "stray backticks that would pair across a new code pair",
-            "bc~`**```````__**~~~\n\nd ` e",
-            [
-                [7, 9],
-                [21, 21],
-            ],
-            "`",
-            null,
-            "bc~`**`` ``````` ``__**~~~\n\nd ` e",
-            [
-                [6, 19],
-                [27, 27],
-            ],
-            true,
-            "bc~`**```````__**~~~\n````\nd ` e",
-        ],
-        [
             "a single cursor on a blank line",
             "a\n\nc",
-            [[2, 2]],
+            [2, 2],
             "`",
             null,
             "a\n``\nc",
-            [[3, 3]],
+            [3, 3],
             true,
             "a\n\nc",
         ],
-        [
-            "a code span that frees no run to close the pair",
-            "`a` b\n\nc",
-            [
-                [1, 1],
-                [6, 6],
-            ],
-            "`",
-            [0, 3],
-            "a b\n``\nc",
-            [
-                [0, 0],
-                [5, 5],
-            ],
-            false,
-            "`a` b\n\nc",
-        ],
-        [
-            "two empty pairs around plain text",
-            "a  a__\n\nc",
-            [
-                [2, 2],
-                [7, 7],
-            ],
-            "`",
-            null,
-            "a `` a__\n``\nc",
-            [
-                [3, 3],
-                [10, 10],
-            ],
-            true,
-            "a  a__\n\nc",
-        ],
     ])(
         "must toggle %s",
-        (_name, document, ranges, style, match, expectedDoc, expectedRanges, activeAfter, doc2) => {
+        (
+            _name,
+            document,
+            [anchor, head],
+            style,
+            match,
+            expectedDoc,
+            expectedSelection,
+            activeAfter,
+            doc2,
+        ) => {
             expect.assertions(5);
 
-            const editor = getRangesEditor(document, ranges);
+            const editor = getEditor(document, { anchor, head });
             const found = checkBlock(editor, style);
             expect(found === null ? null : [found.from, found.to]).toEqual(match);
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
-                expectedRanges,
-            );
+            const { main } = editor.state.selection;
+            expect([main.from, main.to]).toEqual(expectedSelection);
             expect(checkBlock(editor, style) !== null).toBe(activeAfter);
 
             toggleBlock(editor, style);
@@ -6449,35 +5406,6 @@ describe("blocks around the cursor before the parse", () => {
             );
         },
     );
-
-    it("must toggle two cursors 3 MB apart without one parse over the text between them", () => {
-        expect.assertions(4);
-
-        const document = "some text **bold** more text\n\n".repeat(100000) + "end word";
-        let best = Infinity;
-        let result = "";
-        let ranges: number[][] = [];
-        for (let run = 0; run < 3; run++) {
-            const editor = getMultiEditor(document, [
-                [2, 2],
-                [3000006, 3000006],
-            ]);
-            keepTreeStopped(editor, 1000);
-            const start = performance.now();
-            toggleBlock(editor, "**");
-            best = Math.min(best, performance.now() - start);
-            result = editor.state.doc.toString();
-            ranges = editor.state.selection.ranges.map((r) => [r.anchor, r.head]);
-        }
-
-        expect(best).toBeLessThan(100);
-        expect(result.slice(0, 8)).toBe("**some**");
-        expect(result.slice(3000008)).toBe("**word**");
-        expect(ranges).toEqual([
-            [0, 8],
-            [3000008, 3000016],
-        ]);
-    });
 });
 
 describe("region parses with Lezer's parser", () => {
@@ -6563,55 +5491,54 @@ describe("custom marker scans near the cursor", () => {
         [
             name: string,
             document: string,
-            ranges: [number, number][],
+            selection: [number, number],
             style: string,
             match: [number, number],
             expectedDoc: string,
-            expectedSelection: [number, number][],
+            expectedSelection: [number, number],
         ]
     >([
         [
             "a == pair in the middle of a 976 KB paragraph",
             bigDocument,
-            [[488_011, 488_011]],
+            [488_011, 488_011],
             "==",
             [488_009, 488_014],
             replaced(bigDocument, 488_009, 5, "b"),
-            [[488_009, 488_009]],
+            [488_009, 488_009],
         ],
         [
             "a ~ pair in the middle of a 976 KB paragraph",
             bigDocument,
-            [[488_025, 488_025]],
+            [488_025, 488_025],
             "~",
             [488_024, 488_027],
             replaced(bigDocument, 488_024, 3, "a"),
-            [[488_024, 488_024]],
+            [488_024, 488_024],
         ],
         [
             "a == pair in a short paragraph",
             "Some ==marked== text",
-            [[8, 8]],
+            [8, 8],
             "==",
             [5, 15],
             "Some marked text",
-            [[6, 6]],
+            [6, 6],
         ],
-        ["a ~ pair in a short paragraph", "a ~b~ c", [[3, 3]], "~", [2, 5], "a b c", [[2, 2]]],
+        ["a ~ pair in a short paragraph", "a ~b~ c", [3, 3], "~", [2, 5], "a b c", [2, 2]],
     ])(
         "must still read and toggle %s",
-        (_name, document, ranges, style, match, expectedDoc, expectedSelection) => {
+        (_name, document, [anchor, head], style, match, expectedDoc, expectedSelection) => {
             expect.assertions(6);
 
-            const editor = getRangesEditor(document, ranges);
+            const editor = getEditor(document, { anchor, head });
             const found = checkBlock(editor, style);
             expect(found === null ? null : [found.from, found.to]).toEqual(match);
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString() === expectedDoc).toBe(true);
-            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual(
-                expectedSelection,
-            );
+            const { main } = editor.state.selection;
+            expect([main.anchor, main.head]).toEqual(expectedSelection);
             expect(checkBlock(editor, style)).toBeNull();
 
             toggleBlock(editor, style);
@@ -7288,322 +6215,108 @@ describe("star runs split between marks", () => {
 
 describe("escapes that round-trip", () => {
     it.each<
-        [string, string, [number, number][], string, Span, string, [number, number][], Span, string]
+        [string, string, [number, number], string, Span, string, [number, number], Span, string]
     >([
         [
             "Code on a word before a stray backtick pair",
             "`a``b",
-            [[0, 2]],
+            [0, 2],
             "`",
             null,
             "``` `a``b ```",
-            [[0, 13]],
+            [0, 13],
             [0, 13],
             "`a``b",
         ],
         [
             "Code on a cursor next to a stray backtick pair",
             "`a``b",
-            [[1, 1]],
+            [1, 1],
             "`",
             null,
             "``` `a``b ```",
-            [[0, 13]],
+            [0, 13],
             [0, 13],
             "`a``b",
         ],
         [
             "Code on a word after a stray backtick pair",
             "x `a``",
-            [[2, 4]],
+            [2, 4],
             "`",
             null,
             "x ``` `a`` ```",
-            [[2, 14]],
+            [2, 14],
             [2, 14],
             "x `a``",
         ],
         [
             "Bold at a cursor after an underscore run inside an italic",
             "___c_.<b>=_!",
-            [[8, 8]],
+            [8, 8],
             "__",
             null,
             "___c_.<b>=_!",
-            [[8, 8]],
+            [8, 8],
             null,
             "___c_.<b>=_!",
         ],
         [
             "Bold in an autolink with an underscore run",
             "http://x.y__-http://x.y</b>",
-            [[12, 12]],
+            [12, 12],
             "__",
             null,
             "http://x.y__-http://x.y</b>",
-            [[12, 12]],
+            [12, 12],
             null,
             "http://x.y__-http://x.y</b>",
-        ],
-        [
-            "Italic with ten ranges that each get their own pair",
-            "](u)!**😀==x __.*.-)`` .2****😀**!</b>__",
-            [
-                [0, 0],
-                [3, 3],
-                [9, 12],
-                [14, 16],
-                [19, 19],
-                [20, 20],
-                [26, 29],
-                [32, 32],
-                [34, 35],
-                [37, 40],
-            ],
-            "*",
-            null,
-            "](*u*)!***😀==x* __..-)`` .2***😀**!*</b>__*",
-            [
-                [0, 0],
-                [2, 5],
-                [9, 16],
-                [18, 20],
-                [22, 22],
-                [23, 23],
-                [28, 31],
-                [34, 34],
-                [36, 44],
-            ],
-            null,
-            "*](u)!**😀==x __..-)`` .2**😀\\**!</b>__",
         ],
         [
             "Italic on a star between two digits",
             "2*3",
-            [[1, 2]],
+            [1, 2],
             "*",
             null,
             "*2\\*3*",
-            [[0, 6]],
+            [0, 6],
             [0, 6],
             "2\\*3",
         ],
         [
             "a configured = before a word",
             "=a",
-            [[1, 2]],
+            [1, 2],
             "==",
             null,
             "\\===a==",
-            [[2, 7]],
+            [2, 7],
             [2, 7],
             "\\=a",
         ],
         [
             "a configured ~ before a word",
             "a ~b",
-            [[3, 4]],
+            [3, 4],
             "~",
             null,
             "a \\~~b~",
-            [[4, 7]],
+            [4, 7],
             [4, 7],
             "a \\~b",
         ],
         [
             "Code on a finished code span",
             "Use `code` here",
-            [[4, 10]],
+            [4, 10],
             "`",
             [4, 10],
             "Use code here",
-            [[4, 8]],
+            [4, 8],
             null,
             "Use `code` here",
         ],
-    ])(
-        "must toggle %s so that it reads and restores",
-        (
-            _name,
-            document,
-            ranges,
-            style,
-            checkedBefore,
-            expectedDocument,
-            expectedRanges,
-            activeAfter,
-            expectedAgain,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getRangesEditor(document, ranges);
-            const before = checkBlock(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(checkedBefore);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual(
-                expectedRanges,
-            );
-            const after = checkBlock(editor, style);
-            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedAgain);
-        },
-    );
-});
-
-describe("merged groups that can't read", () => {
-    it.each<[string, string, [number, number][], string, string, [number, number][], Span]>([
-        [
-            "Bold on a cursor, a selection and a cursor where the result would not read",
-            "g)_`f) ***)*((f*",
-            [
-                [0, 0],
-                [0, 11],
-                [16, 16],
-            ],
-            "**",
-            "g)_`f) ***)*((f*",
-            [
-                [0, 0],
-                [0, 11],
-                [16, 16],
-            ],
-            null,
-        ],
-        [
-            "Bold on a backwards selection and a selection that merge into a result that would not read",
-            ")***g==cdf_cd*x*\\\\",
-            [
-                [6, 4],
-                [6, 14],
-            ],
-            "**",
-            ")***g==cdf_cd*x*\\\\",
-            [
-                [6, 4],
-                [6, 14],
-            ],
-            null,
-        ],
-        [
-            "a configured ~ on two backwards-reaching ranges where the result would not read",
-            "\\1a`2\\b~ba (>`_",
-            [
-                [3, 3],
-                [14, 3],
-            ],
-            "~",
-            "\\1a`2\\b~ba (>`_",
-            [
-                [3, 3],
-                [14, 3],
-            ],
-            null,
-        ],
-        [
-            "a configured ~ on two touching ranges where the result would not read",
-            "=`->2~`(())` )",
-            [
-                [0, 1],
-                [1, 14],
-            ],
-            "~",
-            "=`->2~`(())` )",
-            [
-                [0, 1],
-                [1, 14],
-            ],
-            null,
-        ],
-    ])(
-        "must insert nothing for %s",
-        (_name, document, ranges, style, expectedDocument, expectedRanges, activeAfter) => {
-            expect.assertions(5);
-
-            const editor = getMultiEditor(document, ranges);
-            expect(checkBlock(editor, style)).toBeNull();
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual(
-                expectedRanges,
-            );
-            const after = checkBlock(editor, style);
-            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(document);
-        },
-    );
-
-    it.each<[string, string, [number, number][], string, string, [number, number][], Span]>([
-        [
-            "Bold on four ranges whose merged group reads and restores",
-            "*`2-*-2*a\\(*",
-            [
-                [2, 2],
-                [3, 4],
-                [11, 6],
-                [12, 12],
-            ],
-            "**",
-            "*`**2-***-**2*a\\(***",
-            [
-                [2, 8],
-                [10, 20],
-            ],
-            [2, 8],
-        ],
-        [
-            "Bold on a cursor and a selection that merge",
-            "x ab cd",
-            [
-                [2, 2],
-                [2, 4],
-            ],
-            "**",
-            "x **ab** cd",
-            [[2, 8]],
-            [2, 8],
-        ],
-        [
-            "Bold on two cursors in separate words",
-            "one two three",
-            [
-                [1, 1],
-                [9, 9],
-            ],
-            "**",
-            "**one** two **three**",
-            [
-                [0, 7],
-                [12, 21],
-            ],
-            [0, 7],
-        ],
-    ])(
-        "must keep the new pairs for %s",
-        (_name, document, ranges, style, expectedDocument, expectedRanges, activeAfter) => {
-            expect.assertions(5);
-
-            const editor = getMultiEditor(document, ranges);
-            expect(checkBlock(editor, style)).toBeNull();
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual(
-                expectedRanges,
-            );
-            const after = checkBlock(editor, style);
-            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(document);
-        },
-    );
+    ])("must toggle %s so that it reads and restores", expectToggle);
 });
 
 describe("selections over an empty pair and a backslash", () => {
@@ -7904,116 +6617,98 @@ describe("partial trees read as far as their parse got", () => {
         [
             string,
             string,
-            [number, number][],
+            [number, number],
             string,
             [number, number] | null,
             number,
             string,
             string,
-            [number, number][],
+            [number, number],
             [number, number] | null,
         ]
     >([
         [
             "italic in a heading on the last line of a long quote",
             QUOTE + "> # *h* and *i*",
-            [[5413, 5413]],
+            [5413, 5413],
             "*",
             [5412, 5415],
             5412,
             "*i*",
             "i",
-            [[5412, 5412]],
+            [5412, 5412],
             null,
         ],
         [
             "italic in a nested quote after a long quote",
             QUOTE + ">> a *it* b",
-            [[5407, 5407]],
+            [5407, 5407],
             "*",
             [5405, 5409],
             5405,
             "*it*",
             "it",
-            [[5406, 5406]],
+            [5406, 5406],
             null,
         ],
         [
             "bold in a list item inside a quote after a long first line",
             "> " + "word ".repeat(700) + "\n> - **bold** item\n",
-            [[3511, 3511]],
+            [3511, 3511],
             "**",
             [3507, 3515],
             3507,
             "**bold**",
             "bold",
-            [[3509, 3509]],
+            [3509, 3509],
             null,
-        ],
-        [
-            "italic over a word and a quoted list line with two ranges",
-            PARAS + "main word\n\n1.  > first line\n    > second line\n",
-            [
-                [4405, 4405],
-                [4417, 4434],
-            ],
-            "*",
-            null,
-            4405,
-            "word\n\n1.  > first line",
-            "*word*\n\n1.  > *first line*",
-            [
-                [4405, 4411],
-                [4419, 4431],
-            ],
-            [4405, 4411],
         ],
         [
             "plain text on the last line of a long quote",
             QUOTE + "> just words",
-            [[5408, 5408]],
+            [5408, 5408],
             "*",
             null,
             5407,
             "words",
             "*words*",
-            [[5407, 5414]],
+            [5407, 5414],
             [5407, 5414],
         ],
         [
             "bold on the last line of a long quote",
             QUOTE + "> a **bold** b",
-            [[5408, 5408]],
+            [5408, 5408],
             "**",
             [5404, 5412],
             5404,
             "**bold**",
             "bold",
-            [[5406, 5406]],
+            [5406, 5406],
             null,
         ],
         [
             "italic on the last item of a long list",
             LIST + "- a *it* b",
-            [[5107, 5107]],
+            [5107, 5107],
             "*",
             [5104, 5108],
             5104,
             "*it*",
             "it",
-            [[5106, 5106]],
+            [5106, 5106],
             null,
         ],
         [
             "plain text in a quoted list item after many paragraphs",
             PARAS + "1.  > first line\n    > second line\n",
-            [[4425, 4425]],
+            [4425, 4425],
             "*",
             null,
             4423,
             "second",
             "*second*",
-            [[4423, 4431]],
+            [4423, 4431],
             [4423, 4431],
         ],
     ])(
@@ -8021,18 +6716,18 @@ describe("partial trees read as far as their parse got", () => {
         (
             _name,
             document,
-            ranges,
+            [anchor, head],
             style,
             before,
             at,
             oldText,
             newText,
-            afterRanges,
+            afterSelection,
             activeAfter,
         ) => {
-            expect.assertions(afterRanges.length + 5);
+            expect.assertions(5);
 
-            const editor = getMultiEditor(document, ranges);
+            const editor = getEditor(document, { anchor, head });
             const read = checkBlock(editor, style);
             expect(read === null ? null : [read.from, read.to]).toEqual(before);
 
@@ -8040,11 +6735,8 @@ describe("partial trees read as far as their parse got", () => {
             expect(editor.state.doc.toString()).toBe(
                 document.slice(0, at) + newText + document.slice(at + oldText.length),
             );
-            const got = editor.state.selection.ranges.map((r) => [r.anchor, r.head]);
-            expect(got.length).toBe(afterRanges.length);
-            afterRanges.forEach((range, index) => {
-                expect(got[index]).toEqual(range);
-            });
+            const { main } = editor.state.selection;
+            expect([main.anchor, main.head]).toEqual(afterSelection);
             const after = checkBlock(editor, style);
             expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
 
@@ -9015,237 +7707,64 @@ describe("HTML elements in a paragraph's span search", () => {
     });
 });
 
-describe("dropped groups of ranges", () => {
-    it.each<[string, string, Range[], string, Span, string, Range[], Span, string]>([
-        [
-            "Strikethrough off on two backwards selections after a lone backslash",
-            "\\\n\n~~x~~\n\n(`word`",
-            [
-                [11, 0],
-                [11, 17],
-            ],
-            "~~",
-            null,
-            "\\\n\n~~x~~\n\n(`word`",
-            [
-                [11, 0],
-                [11, 17],
-            ],
-            null,
-            "\\\n\n~~x~~\n\n(`word`",
-        ],
-        [
-            "italic on a selection, a cursor and a selection among underscores",
-            "`__\\__c__=_~__",
-            [
-                [0, 1],
-                [11, 11],
-                [12, 14],
-            ],
-            "_",
-            null,
-            "`__\\__c__=_~__",
-            [
-                [0, 1],
-                [11, 11],
-                [12, 14],
-            ],
-            null,
-            "`__\\__c__=_~__",
-        ],
-        [
-            "Bold on three cursors in star runs",
-            "y*)**y***y**",
-            [
-                [9, 9],
-                [10, 10],
-                [12, 12],
-            ],
-            "**",
-            [3, 8],
-            "y*)**y***y**",
-            [
-                [9, 9],
-                [10, 10],
-                [12, 12],
-            ],
-            [3, 8],
-            "y*)**y***y**",
-        ],
-        [
-            "code on two selections and a cursor whose re-plan merges a new group",
-            "*\\😀a*\n(~~``é_`(22**ab** ",
-            [
-                [5, 9],
-                [10, 16],
-                [24, 24],
-            ],
-            "`",
-            null,
-            "*\\😀a*\n(~~``é_`(22**ab** ",
-            [
-                [5, 9],
-                [10, 16],
-                [24, 24],
-            ],
-            null,
-            "*\\😀a*\n(~~``é_`(22**ab** ",
-        ],
-        [
-            "Bold on two cursors in separate words",
-            "one two",
-            [
-                [1, 1],
-                [5, 5],
-            ],
-            "**",
-            null,
-            "**one** **two**",
-            [
-                [0, 7],
-                [8, 15],
-            ],
-            [0, 7],
-            "one two",
-        ],
-        [
-            "Bold off on two cursors in bold words",
-            "**one** **two**",
-            [
-                [3, 3],
-                [11, 11],
-            ],
-            "**",
-            [0, 7],
-            "one two",
-            [
-                [1, 1],
-                [5, 5],
-            ],
-            null,
-            "**one** **two**",
-        ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            ranges,
-            style,
-            active,
-            expectedDocument,
-            expectedRanges,
-            activeAfter,
-            again,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getMultiEditor(document, ranges);
-            const before = checkBlock(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(active);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual(
-                expectedRanges,
-            );
-            const after = checkBlock(editor, style);
-            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(again);
-        },
-    );
-});
-
 describe("code pairs that would open a fence on a continuation line", () => {
-    it.each<[string, string, Range[], string, Span, string, Range[], Span, string]>([
+    it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
         [
             "code over a tag line after a code run",
             "`` x `\n </b>\nc",
-            [[8, 14]],
+            [8, 14],
             "`",
             null,
             "``` `` x `\n </b>\nc ```",
-            [[0, 22]],
+            [0, 22],
             [0, 22],
             "`` x `\n </b>\nc",
         ],
         [
             "code over a list marker line after a code run",
             "`` x `\n2. b\nc",
-            [[7, 13]],
+            [7, 13],
             "`",
             null,
             "``` `` x `\n2. b\nc ```",
-            [[0, 21]],
+            [0, 21],
             [0, 21],
             "`` x `\n2. b\nc",
         ],
         [
             "code over a tag line with text after a code run",
             "`` x `\n </b> b\nc",
-            [[8, 14]],
+            [8, 14],
             "`",
             null,
             "`` x `\n ```</b> b```\nc",
-            [[8, 20]],
+            [8, 20],
             [8, 20],
             "`` x `\n </b> b\nc",
         ],
         [
             "code over a tag line in a quote",
             "> `` x `\n> </b>\n> c",
-            [[9, 17]],
+            [9, 17],
             "`",
             null,
             "> `` x `\n> ```</b>```\n> c",
-            [[11, 21]],
+            [11, 21],
             [11, 21],
             "> `` x `\n> </b>\n> c",
         ],
         [
             "code over a list marker line with no code run above",
             "a\n2. b\nc",
-            [[2, 6]],
+            [2, 6],
             "`",
             null,
             "a\n`2. b`\nc",
-            [[2, 8]],
+            [2, 8],
             [2, 8],
             "a\n2. b\nc",
         ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            ranges,
-            style,
-            active,
-            expectedDocument,
-            expectedRanges,
-            activeAfter,
-            again,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getMultiEditor(document, ranges);
-            const before = checkBlock(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(active);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual(
-                expectedRanges,
-            );
-            const after = checkBlock(editor, style);
-            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(again);
-        },
-    );
+    ])("must toggle %s", expectToggle);
 });
 
 describe("selections with a part that can't take the style", () => {

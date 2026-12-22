@@ -487,7 +487,7 @@ export const wrapTarget = (
         // An empty code pair that would open a fence is no option.
         if (wrap.unread || failed.has(key)) return null;
         if (
-            wrapsRender(state, block, [wrap], characters, exact)[0] &&
+            wrapRenders(state, block, wrap, characters, exact) &&
             keepsStrays(state, tree, block, wrap, characters) &&
             escapesKeep(state, tree, block, wrap, characters)
         ) {
@@ -565,7 +565,7 @@ const SCRIPT_NODES = new Set(["Subscript", "Superscript", "SubscriptMark", "Supe
 let previewParser: MarkdownParser | null = null;
 
 /**
- * A block's content as `wrapsRender` builds it (continuation lines' prefixes left out, a lazy
+ * A block's content as `wrapRenders` builds it (continuation lines' prefixes left out, a lazy
  * underline escaped, a no-break space before the first line) with the text in `cuts` replaced by
  * each one's `insert` (none: left out), an escape's backslash going after an insert at its place,
  * and with a backslash before each position in `escapes`, and the offsets in the text of the
@@ -933,21 +933,19 @@ const FENCE_PREFIX = /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t])))*[ \t]*$/;
 
 /**
  * The toolbar's empty code pair at a point. It is one run of backticks, which a run of the same
- * length anywhere in the block could pair with (a stray one, or one a removal frees), so it takes
- * a length no run in the block has, nor any in `taken` (the markers of other new pairs).
- * When that run would open a fence, the pair is `unread`.
+ * length anywhere in the block could pair with, so it takes a length no run in the block has. When
+ * that run would open a fence, the pair is `unread`.
  */
-export const emptyCodePair = (
+const emptyCodePair = (
     state: EditorState,
     tree: Tree,
     block: Span,
     at: number,
     characters: string,
-    taken: Set<number> = new Set(),
 ): Wrap => {
     const lengths = new Set(backtickRuns(state, tree, block).map((run) => run.to - run.from));
     let length = characters.length;
-    while (lengths.has(2 * length) || taken.has(2 * length)) length++;
+    while (lengths.has(2 * length)) length++;
     const marker = "`".repeat(length);
     const wrap: Wrap = { from: at, to: at, marker, pad: false, merged: [], escapes: [] };
     if (opensFence(state, block, at, marker)) wrap.unread = true;
@@ -1350,15 +1348,11 @@ const tables = (tree: Tree): number => {
 
 /**
  * Whether the middle of an empty pair, `cursor` in the parsed `text`, is still the toolbar's
- * empty pair: in no fenced code, in no marker of a span whose content holds a letter or digit
- * (as when an empty code pair takes a run a removal leaves as its partner), and with no
- * marker character right outside the run that mirrors around it, which the pressed state
- * doesn't read as one (`` `~~|~~`~~ ``). Two empty pairs that pair with each other around plain
- * text (two empty code pairs of one length) still hold, as the toolbar has always left them,
- * until something is typed into one; `empty` holds where the empty pairs start. Around markup,
- * they would make it code text, so they don't.
+ * empty pair: in no fenced code, in no marker of a span whose content holds a letter or digit,
+ * and with no marker character right outside the run that mirrors around it, which the pressed state
+ * doesn't read as one (`` `~~|~~`~~ ``).
  */
-const emptyHolds = (text: string, tree: Tree, cursor: number, empty: Set<number>): boolean => {
+const emptyHolds = (text: string, tree: Tree, cursor: number): boolean => {
     const node = tree.resolveInner(cursor, 1);
     for (let up: SyntaxNode | null = node; up; up = up.parent) {
         if (up.name === "FencedCode" || up.name === "CodeBlock") return false;
@@ -1374,122 +1368,70 @@ const emptyHolds = (text: string, tree: Tree, cursor: number, empty: Set<number>
     if (outside.some(isMarkerCharacter)) return false;
     const span = node.parent;
     if (!span || !STYLE_NODES.has(span.name) || !isMarkNode(node, cursor)) return true;
-    const [open, close] = [span.firstChild, span.lastChild];
-    if (open && close && empty.has(open.from) && empty.has(close.from)) {
-        if (!/[*_~`<[\\]/.test(text.slice(open.to, close.from))) return true;
-    }
     const content = nestableContent(span) ?? span;
     return !hasWordCharacter(text.slice(content.from, content.to));
 };
 
 /**
- * Parses a block's content once with every new pair in `wraps` (and any empty pair) in place, to
- * see which pairs hold: each must read as a span of the style that takes part of each of its
- * markers (`*` + `**~b~**` reads as `*(**~b~**)*`) and reads active at the toggled selection, or
- * with `exact`, whose markers are exactly the new ones; an empty pair must hold as `emptyHolds`
- * says. Markers the parser doesn't know must pair by `markerTextPairs`. Text in `cuts` (the
- * markers other ranges remove) is left out, or replaced with a cut's `insert` (the escapes that
- * keep the blocks as those removals would leave them). The content leaves out the prefixes
- * of continuation lines (quote markers, list indentation), which would otherwise read as code or
- * quotes on their own.
+ * Parses a block's content with a new pair in place, to see whether it holds: it must read as a
+ * span of the style that takes part of each of its markers (`*` + `**~b~**` reads as
+ * `*(**~b~**)*`) and reads active at the toggled selection, or with `exact`, whose markers are
+ * exactly the new ones; an empty pair must hold as `emptyHolds` says. Markers the parser doesn't
+ * know must pair by `markerTextPairs`. The content leaves out the prefixes of continuation lines
+ * (quote markers, list indentation), which would otherwise read as code or quotes on their own.
  */
-export const wrapsRender = (
+export const wrapRenders = (
     state: EditorState,
     block: Span,
-    wraps: Wrap[],
+    wrap: Wrap,
     characters: string,
     exact = false,
-    cuts: (Span & { insert?: string })[] = [],
-): boolean[] => {
+): boolean => {
     // The editor's markdown grammar (GFM, as easymde.ts sets it up) without the HTML parser it
     // nests into every tag, which adds nothing to the inline structure read here and makes a line
     // of tags twenty times slower to parse.
-    if (!state.facet(language)) return wraps.map(() => true);
-    const edits: {
-        at: number;
-        to: number;
-        insert: string;
-        order: number;
-        wrap: number;
-        side: number;
-    }[] = [];
-    // Two pairs that escape one character escape it once.
-    const escaped = new Set<number>();
-    wraps.forEach((wrap, index) => {
-        if (wrap.from === wrap.to) {
-            edits.push({
-                at: wrap.from,
-                to: wrap.from,
-                insert: wrap.marker + wrap.marker,
-                order: 1,
-                wrap: index,
-                side: 0,
-            });
-            return;
-        }
-        const space = wrap.pad ? " " : "";
-        edits.push({
-            at: wrap.from,
-            to: wrap.from,
-            insert: wrap.marker + space,
-            order: 1,
-            wrap: index,
-            side: -1,
-        });
-        edits.push({
-            at: wrap.to,
-            to: wrap.to,
-            insert: space + wrap.marker,
-            order: 0,
-            wrap: index,
-            side: 1,
-        });
-        for (const at of wrap.escapes) {
-            if (escaped.has(at)) continue;
-            escaped.add(at);
-            edits.push({ at, to: at, insert: "\\", order: 2, wrap: -1, side: 0 });
-        }
-        for (const { open, close } of wrap.merged) {
-            for (const mark of [open, close])
-                edits.push({ at: mark.from, to: mark.to, insert: "", order: 3, wrap: -1, side: 0 });
-        }
-    });
-    for (const { from, to, insert = "" } of cuts) {
-        edits.push({ at: from, to, insert, order: insert ? 2 : 3, wrap: -1, side: 0 });
-    }
-    // A lazy underline line that the new pairs leave as it is (one they change is no underline;
+    if (!state.facet(language)) return true;
+    const space = wrap.pad ? " " : "";
+    const empty = wrap.from === wrap.to;
+    // `side` marks the edits that put in the opening (-1) and closing (1) marker.
+    const edits: (Edit & { order: number; side?: -1 | 1 })[] = [
+        { from: wrap.from, to: wrap.from, insert: wrap.marker + space, order: 1, side: -1 },
+        { from: wrap.to, to: wrap.to, insert: space + wrap.marker, order: empty ? 1 : 0, side: 1 },
+        ...wrap.escapes.map((at) => ({ from: at, to: at, insert: "\\", order: 2 })),
+        ...wrap.merged.flatMap(pairCuts).map((cut) => ({ ...cut, order: 3 })),
+    ];
+    // A lazy underline line that the new pair leaves as it is (one it changes is no underline;
     // `- ``` ` is a list item, which the escape would hide).
     for (let line = state.doc.lineAt(block.from); line.to < block.to;) {
         line = state.doc.line(line.number + 1);
         if (!isLazyUnderline(state, block, line)) continue;
         const at = lineContentStart(state, block, line);
         const end = line.to;
-        if (edits.some((edit) => edit.at >= at && edit.at <= end)) continue;
-        edits.push({ at, to: at, insert: "\\", order: 4, wrap: -1, side: 0 });
+        if (edits.some((edit) => edit.from >= at && edit.from <= end)) continue;
+        edits.push({ from: at, to: at, insert: "\\", order: 4 });
     }
-    edits.sort((a, b) => a.at - b.at || a.order - b.order);
-    const opens = wraps.map(() => -1);
-    const closes = wraps.map(() => -1);
-    let text = "";
-    text += contentLead(state, block);
+    edits.sort((a, b) => a.from - b.from || a.order - b.order);
+    let start = -1;
+    let close = -1;
+    let text = contentLead(state, block);
     let next = 0;
     // A pair after the block's trailing whitespace (an empty pair at `a |`) is in it too.
     const last = state.doc.lineAt(block.to).to;
     const blockEnd = Math.max(
         block.to,
-        ...edits.flatMap((edit) => (edit.at <= last ? [edit.at] : [])),
+        ...edits.flatMap((edit) => (edit.from <= last ? [edit.from] : [])),
     );
     for (let line = state.doc.lineAt(block.from); ; line = state.doc.line(line.number + 1)) {
         let position = lineContentStart(state, block, line);
         const end = Math.min(line.to, blockEnd);
         // What stands in for a continuation line's prefix goes before any marker at its start.
         if (line.from > block.from) text += "\n" + continuationLead(state, block, line);
-        for (let edit = edits[next]; edit && edit.at <= end; edit = edits[++next]) {
-            text += state.sliceDoc(position, edit.at);
+        for (let edit = edits[next]; edit && edit.from <= end; edit = edits[++next]) {
+            text += state.sliceDoc(position, edit.from);
             position = Math.max(position, edit.to);
-            if (edit.side <= 0 && edit.wrap >= 0) opens[edit.wrap] = text.length;
+            if (edit.side === -1) start = text.length;
             text += edit.insert;
-            if (edit.side > 0) closes[edit.wrap] = text.length;
+            if (edit.side === 1) close = text.length;
         }
         text += state.sliceDoc(position, end);
         if (line.to >= block.to) break;
@@ -1510,82 +1452,56 @@ export const wrapsRender = (
             line.number < state.doc.lines && isDelimiterRow(state, state.doc.line(line.number + 1))
         );
     };
+    if ([wrap.from, wrap.to, ...wrap.escapes].some(inTableRow)) return false;
     // A continuation line that could open a block gets four spaces before it in the parse above
     // (`continuationLead`), which hides a fence a new opener at its start opens in the document.
-    const allowed = wraps.map(
-        (wrap) =>
-            ![wrap.from, wrap.to, ...wrap.escapes].some(inTableRow) &&
-            (wrap.from === wrap.to || !opensFence(state, block, wrap.from, wrap.marker, wrap.to)),
-    );
+    if (!empty && opensFence(state, block, wrap.from, wrap.marker, wrap.to)) return false;
+    const tree = markdownLanguage.parser.parse(text);
     if (!isMarkdownMarker(characters)) {
-        const literal: Span[] = [];
-        const parsed = markdownLanguage.parser.parse(text);
         // Marker text pairs know no blocks: new text that makes a table of the content (a pipe
         // between two new markers makes the line a header row with as many cells as the delimiter
         // row below) holds no pair.
-        const made = tables(parsed);
-        if (made > 0 && made !== bareTables(state, block)) return wraps.map(() => false);
-        parsed.iterate({
+        const made = tables(tree);
+        if (made > 0 && made !== bareTables(state, block)) return false;
+        // A pair longer than the reading's reach would read as none: its markers
+        // and target, with every escape counted in.
+        const length = wrap.to - wrap.from + 2 * wrap.marker.length + wrap.escapes.length;
+        if (length > TEXT_PAIR_REACH) return false;
+        const literal: Span[] = [];
+        tree.iterate({
             enter: (ref) => {
                 if (!LITERAL_NODES.has(ref.name)) return;
                 literal.push({ from: ref.from, to: ref.to });
                 return false;
             },
         });
-        const pairs = new Set(
-            markerTextPairs(text, literal, characters).map(([open, close]) => `${open}-${close}`),
+        return markerTextPairs(text, literal, characters).some(
+            ([from, to]) => from === start && to === close - wrap.marker.length,
         );
-        return wraps.map((wrap, index) => {
-            const close = (closes[index] ?? 0) - wrap.marker.length;
-            // A pair longer than the reading's reach would read as none: its markers
-            // and target, with every escape counted in.
-            const length = wrap.to - wrap.from + 2 * wrap.marker.length + wrap.escapes.length;
-            if (length > TEXT_PAIR_REACH) return false;
-            return !!allowed[index] && pairs.has(`${opens[index] ?? -1}-${close}`);
-        });
     }
-    const style = styleOf(characters);
-    const found = wraps.map(() => false);
-    const byOpen = new Map(
-        opens.flatMap((at, index) => {
-            const wrap = wraps[index];
-            return wrap && wrap.from < wrap.to ? [[at, index] as const] : [];
-        }),
-    );
-    const tree = markdownLanguage.parser.parse(text);
     // An empty pair holds while it opens no fence and pairs into no span with text around its
     // middle.
-    const empty = new Set(opens.filter((_, index) => wraps[index]?.from === wraps[index]?.to));
-    wraps.forEach((wrap, index) => {
-        if (wrap.from === wrap.to) {
-            const middle = (opens[index] ?? 0) + wrap.marker.length;
-            found[index] = emptyHolds(text, tree, middle, empty);
-        }
-    });
+    if (empty) return emptyHolds(text, tree, start + wrap.marker.length);
+    const style = styleOf(characters);
+    let found = false;
     tree.iterate({
         enter: (ref) => {
-            if (ref.name === "HTMLTag") return false;
+            if (found || ref.name === "HTMLTag") return false;
             if (NODE_STYLES[ref.name] !== style) return;
-            for (let at = ref.from; at > ref.from - 3 && at >= 0; at--) {
-                const index = byOpen.get(at);
-                if (index === undefined) continue;
-                const wrap = wraps[index];
-                const close = closes[index] ?? -1;
-                if (!wrap || ref.from >= at + wrap.marker.length) continue;
-                if (ref.to > close || ref.to <= close - wrap.marker.length) continue;
-                const open = ref.node.firstChild;
-                const last = ref.node.lastChild;
-                const start = opens[index] ?? 0;
-                found[index] ||=
-                    open !== null &&
-                    last !== null &&
-                    text.slice(open.from, open.to) === wrap.marker &&
-                    text.slice(last.from, last.to) === wrap.marker &&
-                    (exact
-                        ? open.from === start && last.to === close
-                        : readsAfter(text, ref.node, start, close));
-            }
+            // The span takes part of each new marker.
+            if (ref.from < start || ref.from >= start + Math.min(wrap.marker.length, 3)) return;
+            if (ref.to > close || ref.to <= close - wrap.marker.length) return;
+            const open = ref.node.firstChild;
+            const last = ref.node.lastChild;
+            found =
+                open !== null &&
+                last !== null &&
+                text.slice(open.from, open.to) === wrap.marker &&
+                text.slice(last.from, last.to) === wrap.marker &&
+                (exact
+                    ? open.from === start && last.to === close
+                    : readsAfter(text, ref.node, start, close));
         },
     });
-    return found.map((holds, index) => holds && !!allowed[index]);
+    return found;
 };
