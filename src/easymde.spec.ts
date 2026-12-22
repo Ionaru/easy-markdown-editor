@@ -537,6 +537,51 @@ describe("EasyMDE", () => {
         expect(textArea.value).toBe("sentinel");
     });
 
+    it("restores the textarea's default value on form reset", async () => {
+        const form = document.createElement("form");
+        document.body.append(form);
+        const textArea = document.createElement("textarea");
+        textArea.defaultValue = "orig";
+        form.append(textArea);
+
+        const editor = new EasyMDE({ element: textArea, toolbar: false, statusbar: false });
+        editor.value = "changed";
+
+        form.reset();
+
+        await vi.waitFor(() => expect(editor.value).toBe("orig"));
+    });
+
+    it("keeps the editor content when the form reset is cancelled", async () => {
+        const form = document.createElement("form");
+        document.body.append(form);
+        const textArea = document.createElement("textarea");
+        textArea.defaultValue = "orig";
+        form.append(textArea);
+
+        const editor = new EasyMDE({ element: textArea, toolbar: false, statusbar: false });
+        editor.value = "changed";
+
+        form.addEventListener("reset", (event) => event.preventDefault());
+        form.reset();
+        await new Promise((resolve) => setTimeout(resolve));
+
+        expect(editor.value).toBe("changed");
+    });
+
+    it("removes the form reset listener on destruct", () => {
+        const form = document.createElement("form");
+        document.body.append(form);
+        const textArea = document.createElement("textarea");
+        form.append(textArea);
+        const removeEventListener = vi.spyOn(form, "removeEventListener");
+
+        const editor = new EasyMDE({ element: textArea, toolbar: false, statusbar: false });
+        editor.destruct();
+
+        expect(removeEventListener).toHaveBeenCalledWith("reset", expect.any(Function));
+    });
+
     it("forceSync writes textarea on every doc change", () => {
         const textArea = createTextArea("orig");
         const editor = new EasyMDE({

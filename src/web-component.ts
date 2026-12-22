@@ -31,13 +31,17 @@ export class EasyMarkdownEditor extends HTMLElement {
                 }
             }
             this.#textarea = document.createElement("textarea");
-            if (hasContent) this.#textarea.value = captured;
+            if (hasContent) this.#textarea.defaultValue = captured;
             this.append(this.#textarea);
             this.#autoCreatedTextarea = true;
         }
 
         const initialValue = this.getAttribute("value");
-        if (initialValue !== null) this.#textarea.value = initialValue;
+        if (initialValue !== null) {
+            // Also the default value, so a form reset goes back to it.
+            this.#textarea.defaultValue = initialValue;
+            this.#textarea.value = initialValue;
+        }
 
         const name = this.getAttribute("name");
         if (name !== null) this.#textarea.name = name;

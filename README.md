@@ -337,7 +337,7 @@ Put host text in direct text nodes. Only those are removed once captured, so tex
 
 ## Form integration
 
-A submit listener on the nearest ancestor `<form>` writes the current editor content to the textarea before submission. Pass `forceSync: true` to mirror on every change instead. The web component wires this for its internal textarea automatically.
+A submit listener on the nearest ancestor `<form>` writes the current editor content to the textarea before submission. Resetting the form puts the textarea's default value back in the editor. Pass `forceSync: true` to mirror on every change instead. The web component wires this for its internal textarea automatically.
 
 ## Theming
 
