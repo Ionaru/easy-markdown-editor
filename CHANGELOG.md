@@ -80,6 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Toolbar style buttons with several selection ranges removing styles when the new pairs for a group of ranges were dropped: Strikethrough with two ranges over `~~x~~` and a code span removed the strikethrough on `x`, and a second click didn't restore it. Such a group now changes nothing.
 - Toolbar Code button opening a code block on a paragraph's continuation line: with a stray backtick run above, Code on a line starting with ` </b>` or `2. b` put ` ``` ` at its start, which turned the rest of the document into code. Such a pair is no longer inserted.
 - Toolbar style buttons adding stray markers when a selection covers a paragraph that can't take the style: Bold on `a` and a paragraph of only `\` put `****` before the backslash, didn't show as active, and a second click escaped those markers. Such a paragraph is now left alone, and the button shows active and removes the style as if it weren't selected.
+- Toolbar Code button turning a paragraph into a code block when removing inline code that starts with four or more spaces, such as `` `    a` ``. That indentation is now removed with the markers.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

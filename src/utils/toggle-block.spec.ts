@@ -9802,3 +9802,26 @@ describe("selections with a part that can't take the style", () => {
         expect(editor.state.doc.toString()).toBe(document);
     });
 });
+
+describe("indentation a removed code span leaves", () => {
+    it.each<[string, string, number, string, number]>([
+        ["a paragraph's start", "`    a b` c", 6, "a b c", 1],
+        ["a paragraph's start with a tab", "`\ta b`", 3, "a b", 1],
+        ["a list item's start", "- `    x`", 7, "- x", 2],
+        ["a quote's start", "> `    x`", 7, "> x", 2],
+        ["a list marker after the indentation", "`    1. x` y", 9, "1\\. x y", 5],
+        ["a heading mark after the indentation", "`    # x`", 7, "\\# x", 3],
+        ["must not change: under four columns", "`   x` b", 4, "   x b", 3],
+        ["must not change: a continuation line", "a\n`      x`\nb", 9, "a\n      x\nb", 8],
+        ["must not change: after text", "a `    x`", 7, "a     x", 6],
+    ])("must keep the block at %s", (_name, document, cursor, expected, expectedCursor) => {
+        expect.assertions(3);
+
+        const editor = getEditor(document, { anchor: cursor });
+        expect(checkBlock(editor, "`")).not.toBeNull();
+
+        toggleBlock(editor, "`");
+        expect(editor.state.doc.toString()).toBe(expected);
+        expect(editor.state.selection.main.head).toBe(expectedCursor);
+    });
+});

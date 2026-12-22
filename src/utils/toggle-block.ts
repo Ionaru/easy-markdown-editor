@@ -785,8 +785,10 @@ const planChanges = (
             }),
             ...[...escapes].map((at) => ({ from: at, to: at, insert: "\\" })),
         ];
-        keeping = blockEscapes(state, tree, removed, edits);
+        const kept = blockEscapes(state, tree, removed, edits);
+        keeping = kept.escapes;
         for (const at of keeping) escapes.add(at);
+        for (const span of kept.indents) remove(span);
     }
     for (const at of escapes) inserts.push({ from: at, insert: "\\" });
     return {
@@ -1374,16 +1376,19 @@ const blocksAt = (text: string, parsed: Tree, offset: number): string => {
  * rest of its run to read otherwise than the run made literal (`` \``` `` pairing with a later
  * ```` `` ````), every character of the run gets one. The line is read in a parse of the document
  * around it (from `parseStart`, with the toggle's `edits`), as the document reads it, and must
- * then sit in the blocks it sat in. A line whose text starts with new markers, or that no escape
- * keeps (indentation a removed code span leaves), stays as the removal leaves it.
+ * then sit in the blocks it sat in. Indentation that a removed code span leaves at a line's start
+ * and that makes the line indented code goes (`` `    a` `` gives `a`), since no escape helps
+ * there. A line whose text starts with new markers, or that neither keeps, stays as the removal
+ * leaves it.
  */
 const blockEscapes = (
     state: EditorState,
     tree: Tree,
     removed: { mark: Span; block: Span }[],
     edits: Edit[],
-): number[] => {
+): { escapes: number[]; indents: Span[] } => {
     const found: number[] = [];
+    const indents: Span[] = [];
     const lines = new Map<number, Span>();
     for (const { mark, block } of removed) lines.set(state.doc.lineAt(mark.from).from, block);
     // The edits by position, so each line looks at its own (many removals in one toggle).
@@ -1416,8 +1421,16 @@ const blockEscapes = (
         const inserted = (at: number) => own.some((edit) => edit.insert && edit.from === at);
         // The first character the edits leave on the line's text, where nothing new comes first.
         let at = line.from <= block.from ? block.from : lineContentStart(state, block, line);
-        while (at < end && !inserted(at) && (gone(at) || /[ \t]/.test(charAt(state, at)))) at++;
-        if (at >= end || inserted(at) || !BLOCK_START.test(charAt(state, at))) continue;
+        const spaces: Span[] = [];
+        for (; at < end && !inserted(at); at++) {
+            if (gone(at)) continue;
+            if (!/[ \t]/.test(charAt(state, at))) break;
+            spaces.push({ from: at, to: at + 1 });
+        }
+        if (at >= end || inserted(at)) continue;
+        // On a line that goes on from another, indentation starts no code.
+        const indented = line.from <= block.from && spaces.length > 0;
+        if (!indented && !BLOCK_START.test(charAt(state, at))) continue;
         // From the start of the top-level block around it where that is within reach (the blocks
         // above don't matter; a table's header row does), on to the block's end within reach (a
         // run's other characters may pair further on)
@@ -1448,7 +1461,16 @@ const blockEscapes = (
         const text = sliceEdited(state, start, last, carried);
         const offset = sliceEdited(state, start, at, carried).length;
         const before = blocksAt(text, markdownLanguage.parser.parse(text), offset);
-        if (read([]).blocks === before) continue;
+        const plain = read([]).blocks;
+        if (plain === before) continue;
+        if (indented && plain.startsWith("CodeBlock:")) {
+            for (const space of spaces) changes.push({ ...space, insert: "" });
+            const bare = read([]).blocks;
+            if (bare === before) {
+                indents.push(...spaces);
+                continue;
+            }
+        }
         // An ordered list's marker: the `.` or `)` after the digits.
         let first = at;
         while (/\d/.test(charAt(state, first)) && !gone(first)) first++;
@@ -1463,8 +1485,10 @@ const blockEscapes = (
         const same = () => otherStyles(one.text, undefined) === otherStyles(all.text, undefined);
         if (keeps(one) && (all === one || !keeps(all) || same())) found.push(first);
         else if (keeps(all)) found.push(...run);
+        else continue;
+        if (indented && plain.startsWith("CodeBlock:")) indents.push(...spaces);
     }
-    return found;
+    return { escapes: found, indents };
 };
 
 /**
