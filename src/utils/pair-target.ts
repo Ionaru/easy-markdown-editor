@@ -13,6 +13,7 @@ import {
     contentLead,
     continuationLead,
     indentedPast,
+    isBlockPrefix,
     isLazyUnderline,
     isWindowStart,
     lineContentStart,
@@ -116,7 +117,9 @@ export const findTarget = (state: EditorState, tree: Tree, part: Part): Span => 
         return widenToAtom(state, tree, block, atom);
     }
     const cursor = pastMarkerRun(state, tree, part.from);
-    if (isAtEmptyPoint(state, cursor)) return { from: cursor, to: cursor };
+    if (isAtEmptyPoint(state, tree, cursor) || onceTyped(state, tree, block, cursor)) {
+        return { from: cursor, to: cursor };
+    }
     if (isWordCharacter(charBefore(state, cursor)) || isWordCharacter(charAfter(state, cursor))) {
         const word = wordsAround(state, block, cursor).find(
             (w) => w.from <= cursor && cursor <= w.to,
@@ -274,9 +277,10 @@ const widenToAtom = (state: EditorState, tree: Tree, block: Span, target: Span):
  * Detects a collapsed cursor where a new pair goes in empty: between whitespace, or in the middle of
  * a mirrored run of punctuation (`**|**`, `"|"`, `(|)`) that no letter or digit touches. The pair
  * must read back as an empty pair, so the marker characters next to the cursor have to end in
- * characters that mirror (`x *|*a` gets no empty pair).
+ * characters that mirror (`x *|*a` gets no empty pair), or be an empty pair already.
  */
-const isAtEmptyPoint = (state: EditorState, cursor: number): boolean => {
+const isAtEmptyPoint = (state: EditorState, tree: Tree, cursor: number): boolean => {
+    if (emptyRun(state, tree, cursor)) return true;
     let depth = 0;
     while (cursor - depth - 1 >= 0 && cursor + depth < state.doc.length) {
         const before = charAt(state, cursor - depth - 1);
@@ -291,6 +295,156 @@ const isAtEmptyPoint = (state: EditorState, cursor: number): boolean => {
     let run = 0;
     while (run < depth && isMarkerCharacter(charAt(state, cursor - run - 1))) run++;
     return run < depth || (isSpace(before) && isSpace(after));
+};
+
+/**
+ * The length of each half of the run of marker characters that mirrors itself around the cursor,
+ * where the run reads as the toolbar's empty pairs by what lies just outside it; else 0. Punctuation
+ * after it doesn't count where the cursor splits a parsed span's marker (`*|*...**` opens a bold).
+ */
+export const emptyRun = (state: EditorState, tree: Tree, cursor: number): number => {
+    const size = mirroredRun(state, cursor);
+    if (size === 0 || isMarkerCharacter(charAt(state, cursor + size))) return 0;
+    // Only a bare bullet's star may touch the run (`* a\n*****`).
+    const touched = isMarkerCharacter(charAt(state, cursor - size - 1));
+    if (touched && !atContentEdge(state, cursor - size, -1)) return 0;
+    const node = tree.resolveInner(cursor, 1);
+    const content = isMarkNode(node, cursor) && node.parent ? nestableContent(node.parent) : null;
+    const splits = content !== null && !isMarkerText(state.sliceDoc(content.from, content.to));
+    return surroundsEmpty(state, cursor - size, cursor + size, !splits) ? size : 0;
+};
+
+/** The length of each half of the run of marker characters that mirrors around the cursor. */
+export const mirroredRun = (state: EditorState, cursor: number): number => {
+    let size = 0;
+    while (
+        isMarkerCharacter(charAt(state, cursor - size - 1)) &&
+        charAt(state, cursor - size - 1) === charAt(state, cursor + size)
+    ) {
+        size++;
+    }
+    return size;
+};
+
+/**
+ * Whether an empty pair at `from`..`to` reads as one by the characters just outside it: they mirror
+ * each other, or the first ends the content before the pair or opens a bracket or quote, and the
+ * last ends the content or, with `punctuation`, is some, as after a word deleted from a sentence
+ * (`is **|**.`).
+ */
+export const surroundsEmpty = (
+    state: EditorState,
+    from: number,
+    to: number,
+    punctuation = true,
+): boolean => {
+    const before = charBefore(state, from);
+    const after = charAfter(state, to);
+    if (isMirrored(before, after)) return true;
+    const edge = atContentEdge(state, from, -1);
+    if (edge && atContentEdge(state, to, 1)) return true;
+    if (!punctuation || (!edge && !/^[([{"'“‘«]$/.test(before))) return false;
+    if (atContentEdge(state, to, 1)) return true;
+    return !isWordCharacter(after) && !isMarkerCharacter(after) && after !== "\\";
+};
+
+/**
+ * A side of an empty pair that ends its block's content: whitespace or the line's edge, a table
+ * pipe, (before it) nothing but block markers on the line (`>**|**`, `#**|**`), or (after it)
+ * a lone backslash (`a **|**\ c`, where the toolbar puts a pair at a backslash token). The
+ * toolbar's pair there reads as one, though the characters around it don't mirror.
+ */
+const atContentEdge = (state: EditorState, position: number, side: -1 | 1): boolean => {
+    const char = side < 0 ? charBefore(state, position) : charAfter(state, position);
+    if (isSpace(char) || char === "|") return true;
+    if (side > 0) return char === "\\" && isSpace(charAfter(state, position + 1));
+    const line = state.doc.lineAt(position);
+    return isBlockPrefix(state.sliceDoc(line.from, position));
+};
+
+/** A line's text with a letter typed at the cursor, parsed, and where the line's text starts. */
+export interface Typed {
+    state: EditorState;
+    tree: Tree;
+    /** The cursor, after the letter. */
+    cursor: number;
+    start: number;
+}
+
+/** How far around the cursor `onceTyped` parses the line, in characters. */
+const TYPED_REACH = 2000;
+
+/**
+ * The line as it reads once a letter is typed at the cursor, for a cursor after a space and right
+ * before the closing markers of a pair (`**some |**`), which can't close it until then. Empty pairs
+ * the toolbar put at such a cursor may lie around it (`**some *|***`). Null anywhere else: the
+ * markers after the cursor must open no span, end before a letter or digit, and close a span around
+ * the cursor once the letter is there. With `text`, configured marker text the parser doesn't know
+ * is the closer instead (`==some |==`), and whether it pairs is up to the caller.
+ */
+export const onceTyped = (
+    state: EditorState,
+    tree: Tree,
+    block: Span,
+    cursor: number,
+    text?: string,
+): Typed | null => {
+    const size = text === undefined ? mirroredRun(state, cursor) : 0;
+    const space = charAt(state, cursor - size - 1);
+    if (space !== " " && space !== "\t") return null;
+    if (text === undefined && !isMarkerCharacter(charAt(state, cursor + size))) return null;
+    if (text !== undefined && state.sliceDoc(cursor, cursor + text.length) !== text) return null;
+    return cached(state, tree, `typed ${cursor} ${text ?? ""}`, () => {
+        let end = cursor + size + (text?.length ?? 0);
+        while (text === undefined && isMarkerCharacter(charAt(state, end))) end++;
+        if (isWordCharacter(charAfter(state, end)) || opensMarkup(state, tree, cursor, end))
+            return null;
+        const line = state.doc.lineAt(cursor);
+        const from = Math.max(
+            lineContentStart(state, block, line),
+            block.from,
+            cursor - TYPED_REACH,
+        );
+        const to = Math.min(line.to, Math.max(block.to, end), end + TYPED_REACH);
+        if (from >= cursor) return null;
+        const typed = `${state.sliceDoc(from, cursor)}x${state.sliceDoc(cursor, to)}`;
+        const parsed = markdownLanguage.parser.parse(typed);
+        const after = cursor - from + 1;
+        let node: SyntaxNode | null = parsed.resolveInner(after, -1);
+        while (node && !(STYLE_NODES.has(node.name) && closesIn(node, after, end - from + 1))) {
+            node = node.parent;
+        }
+        if (!node && text === undefined) return null;
+        return {
+            state: EditorState.create({ doc: typed }),
+            tree: parsed,
+            cursor: after,
+            start: from,
+        };
+    });
+};
+
+/** Whether a span's closing marker lies in a range. */
+const closesIn = (span: SyntaxNode, from: number, to: number): boolean => {
+    const close = span.lastChild;
+    if (!close || span.firstChild?.from === close.from) return false;
+    return span.from < from && from <= close.from && close.to <= to;
+};
+
+/**
+ * Whether a parsed span's opening marker, or a node with literal text, lies in or around a range. A
+ * code span of only markers is an empty code pair with others in it.
+ */
+const opensMarkup = (state: EditorState, tree: Tree, from: number, to: number): boolean => {
+    for (let at = from; at < to; at++) {
+        const atom = atomAround(tree, at);
+        if (atom && !isMarkerText(state.sliceDoc(atom.from, atom.to))) return true;
+        const node = tree.resolveInner(at, 1);
+        const span = node.parent;
+        if (!span || span.name === "InlineCode" || !STYLE_NODES.has(span.name)) continue;
+        if (span.firstChild?.from === node.from) return true;
+    }
+    return false;
 };
 
 /**

@@ -9836,3 +9836,128 @@ describe("indentation a removed code span leaves", () => {
         expect(editor.state.selection.main.head).toBe(expectedCursor);
     });
 });
+
+describe("empty and unfinished pairs at a cursor", () => {
+    /** The document with `^` at each end of the main selection (one for a cursor). */
+    const shown = ({ state }: EditorView) => {
+        const { from, to } = state.selection.main;
+        const text = state.doc.toString();
+        return from === to
+            ? `${text.slice(0, from)}^${text.slice(from)}`
+            : `${text.slice(0, from)}^${text.slice(from, to)}^${text.slice(to)}`;
+    };
+    const open = (marked: string) => {
+        const [before = "", inside = "", after] = marked.split("^");
+        return after === undefined
+            ? getEditor(before + inside, { anchor: before.length })
+            : getEditor(before + inside + after, {
+                  anchor: before.length,
+                  head: before.length + inside.length,
+              });
+    };
+
+    const table = "| a | b |\n| - | - |\n";
+
+    it.each<[string, string, string, string]>([
+        ["an empty cell before its pipe", `${table}|  **^**| c |`, "*", `${table}|  ***^***| c |`],
+        [
+            "an empty cell after its pipe",
+            `${table}|**^**  | c |`,
+            "~~",
+            `${table}|**~~^~~**  | c |`,
+        ],
+        ["a last empty cell", `${table}| c | **^**|`, "*", `${table}| c | ***^***|`],
+        ["a compact last cell", `${table}|c|**^**|`, "*", `${table}|c|***^***|`],
+        ["a bare list marker", "-**^**", "~~", "-**~~^~~**"],
+        ["a bare quote marker", ">*^*", "**", ">***^***"],
+        ["a trailing backslash", "a **^**\\", "*", "a ***^***\\"],
+        ["a full stop", "This is **^**.", "*", "This is ***^***."],
+        ["a comma", "a ~~^~~, b", "**", "a ~~**^**~~, b"],
+        ["an opening bracket", "(**^** b)", "*", "(***^*** b)"],
+        ["an unfinished bold's closer", "**some ^**", "*", "**some *^***"],
+        ["an unfinished italic's closer", "*some ^*", "~~", "*some ~~^~~*"],
+        ["an unfinished bold's closer, in code", "**some ^**", "`", "**some `^`**"],
+        ["an unfinished bold's empty code", "**some `^`**", "*", "**some `*^*`**"],
+        ["an unfinished bold's closer, custom", "**some ^**", "==", "**some ==^==**"],
+    ])("must nest a style in or before %s", (_name, document, style, expected) => {
+        expect.assertions(4);
+
+        const editor = open(document);
+        expect(checkBlock(editor, style)).toBeNull();
+
+        toggleBlock(editor, style);
+        expect(shown(editor)).toBe(expected);
+        expect(checkBlock(editor, style)).not.toBeNull();
+
+        toggleBlock(editor, style);
+        expect(shown(editor)).toBe(document);
+    });
+
+    it.each<[string, string, string, string]>([
+        ["an empty pair before a full stop", "This is **^**.", "**", "This is ^."],
+        ["an empty pair before a comma", "a *^*, b", "*", "a ^, b"],
+        ["an empty code pair before a full stop", "a `^`. b", "`", "a ^. b"],
+        ["an empty custom pair before a colon", "a ==^==: b", "==", "a ^: b"],
+        ["an empty pair after a bracket", "(**^** b)", "**", "(^ b)"],
+        ["an unfinished bold", "**some ^**", "**", "some ^"],
+        ["an unfinished bold in text", "a **some ^** b", "**", "a some ^ b"],
+        ["an unfinished italic", "*some ^*", "*", "some ^"],
+        ["an unfinished strikethrough", "~~some ^~~", "~~", "some ^"],
+        ["an unfinished italic in a list item", "- _some ^_", "_", "- some ^"],
+        ["an unfinished custom pair", "a ==some ^==", "==", "a some ^"],
+        ["the inner of two unfinished pairs", "**a *b ^***", "*", "**a b ^**"],
+        ["the outer of two unfinished pairs", "**a *b ^***", "**", "a *b ^*"],
+        ["an unfinished bold in a cell", `${table}| **a ^** | c |`, "**", `${table}| a ^ | c |`],
+    ])("must read and remove %s", (_name, document, style, expected) => {
+        expect.assertions(2);
+
+        const editor = open(document);
+        expect(checkBlock(editor, style)).not.toBeNull();
+
+        toggleBlock(editor, style);
+        expect(shown(editor)).toBe(expected);
+    });
+
+    it.each<[string, string, string]>([
+        ["a closing marker after a word", "**foo*^*", "*"],
+        ["a star between spaces", "a * b ^* c", "*"],
+        ["a star before a word", "2 *3 ^*4", "*"],
+        ["an escaped opener", "\\*some ^*", "*"],
+        ["the middle of a bold's opener before dots", "*^*...** y", "*"],
+        ["the middle of a bold's opener in brackets", "(*^*...**)", "*"],
+        ["no opener", "some ^**", "**"],
+        ["an opener in another block", "**a\n\nsome ^**", "**"],
+        ["a style other than the unfinished one", "**some ^**", "*"],
+    ])("must not read %s as a pair", (_name, document, style) => {
+        expect.assertions(1);
+
+        expect(checkBlock(open(document), style)).toBeNull();
+    });
+});
+
+describe("selections of parts that end in a backslash", () => {
+    it.each<[string, string, string, string]>([
+        ["a paragraph", "first\\\n\nsecond", "**", "**first**\\\n\n**second**"],
+        ["a list item", "- a\\\n- b", "*", "- *a*\\\n- *b*"],
+        ["a path, in code", "Path C:\\\n\nnext", "`", "`Path C:`\\\n\n`next`"],
+        ["a paragraph, custom", "first\\\n\nsecond", "==", "==first==\\\n\n==second=="],
+    ])("must toggle a style on and off over %s", (_name, document, style, expected) => {
+        expect.assertions(3);
+
+        const editor = getEditor(document, { anchor: 0, head: document.length });
+        toggleBlock(editor, style);
+        expect(editor.state.doc.toString()).toBe(expected);
+        expect(checkBlock(editor, style)).not.toBeNull();
+
+        toggleBlock(editor, style);
+        expect(editor.state.doc.toString()).toBe(document);
+    });
+
+    it("must read a whole existing selection of them", () => {
+        expect.assertions(1);
+
+        const document = "**a**\\\n\n**b**";
+        const editor = getEditor(document, { anchor: 0, head: document.length });
+        expect(checkBlock(editor, "**")).toEqual({ from: 0, to: 5, content: "a" });
+    });
+});
