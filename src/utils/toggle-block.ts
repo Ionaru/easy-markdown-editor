@@ -80,26 +80,62 @@ interface Step {
     remove: Pair | null;
     keep: Pair | null;
     add: Wrap | null;
+    /** Whether the part can't take a pair, so that it changes nothing. */
+    bare: boolean;
 }
 
 /**
  * Checks whether the selection matches a formatted block of text. A selection across several
- * blocks matches when every block's part of it does; reading costs time linear in the number of
- * parts, and stops at the first part outside the style.
+ * blocks matches when every block's part of it does, leaving out parts that can't take the style
+ * (a paragraph of one backslash); reading costs time linear in the number of parts, and stops at
+ * the first part outside the style.
  */
 export const checkBlock = (editor: EditorView, characters: string): BlockMatch | null => {
     const { state } = editor;
     const range = madeStart(state, characters) ?? state.selection.main;
     const tree = readingTreeFor(state, range);
     if (!tree) return null;
-    const read = readParts(state, tree, range, characters, false);
-    const pair = read[0]?.pair;
-    if (!pair || read.some((part) => !part.pair)) return null;
+    let solo: SoloWraps | null = null;
+    let pair: Pair | null = null;
+    let outside = false as boolean;
+    eachPart(state, tree, range, characters, (part) => {
+        const own = findPair(state, tree, part, characters);
+        pair ??= own;
+        if (own) return true;
+        solo ??= soloWraps(state, tree, characters);
+        outside = !isBarePart(state, tree, range, part, characters, solo);
+        return !outside;
+    });
+    if (!pair || outside) return null;
+    const { open, close } = pair as Pair;
     return {
-        from: pair.open.from,
-        to: pair.close.to,
-        content: state.sliceDoc(pair.open.to, pair.close.from),
+        from: open.from,
+        to: close.to,
+        content: state.sliceDoc(open.to, close.from),
     };
+};
+
+/** A selection or block longer than this isn't checked for parts that can't take the style. */
+const BARE_READ = 4000;
+
+/**
+ * Whether a part outside the style, of a selection across several blocks, can't take the style.
+ * Such a part doesn't keep the rest of the selection from reading active. Finding out costs a few
+ * parses of its block, so a long selection or block isn't checked and reads as outside the style.
+ */
+const isBarePart = (
+    state: EditorState,
+    tree: Tree,
+    range: Span,
+    part: Part,
+    characters: string,
+    solo: SoloWraps,
+): boolean => {
+    const { block } = part;
+    if (!block || (block.from <= range.from && range.to <= block.to)) return false;
+    if (range.to - range.from > BARE_READ || block.to - block.from > BARE_READ) return false;
+    const target = pairTarget(state, tree, part, characters, solo);
+    return target.from === target.to || solo.wrapOf(block, target).unread === true;
 };
 
 /**
@@ -116,7 +152,8 @@ const MADE_READ = 2000;
 
 /**
  * Where to read a large main range a toggle left active, still as it left it (`made`): its first
- * part's pair, which every part being in one makes the range's (rule 1), read at a point in it.
+ * pair, which every part being in one or unable to take one makes the range's, read at a point
+ * in it.
  */
 const madeStart = (state: EditorState, characters: string): Span | null => {
     const range = state.selection.main;
@@ -142,8 +179,8 @@ export const toggleBlock = (editor: EditorView, characters: string) => {
 
 /**
  * A toggle's changes, the selection after them, the markers of pairs its new pairs merge, and
- * where every part of the main range ends up in a pair, some of them new ones, a point in the
- * content of the first one's (`made`); else null.
+ * where every part of the main range that can take a pair ends up in one, some of them new ones,
+ * a point in the content of the first one's (`made`); else null.
  */
 interface Toggle {
     changes: ChangeSet;
@@ -174,7 +211,9 @@ const planToggle = (state: EditorState, characters: string, whole: boolean): Tog
         for (;;) {
             const plans = planRanges(state, tree, reads, kept, solo, characters, dropped);
             const steps = plans.flatMap((range, index) =>
-                dropped.has(index) ? range.filter((step) => step.remove || step.keep) : range,
+                range.filter(
+                    (step) => step.remove || step.keep || !(step.bare || dropped.has(index)),
+                ),
             );
             const planned = planChanges(state, tree, steps, characters, solo);
             const more = planned.breaking.filter((key) => !kept.has(key));
@@ -228,9 +267,9 @@ const planToggle = (state: EditorState, characters: string, whole: boolean): Tog
         planned = plan(dropped);
     }
     const main = planned.plans[state.selection.mainIndex] ?? [];
-    const first = main[0];
+    const first = main.find((step) => step.add || step.keep);
     let active: number | null = null;
-    if (first && main.some((step) => step.add) && main.every((step) => step.add || step.keep)) {
+    if (first && main.some((step) => step.add) && main.every((step) => !step.remove)) {
         // Past the new opener (and an escape put in with it), or the kept one.
         const at = first.keep?.open.to ?? first.add?.from ?? first.part.from;
         active = planned.map(at, first.keep ? -1 : 1);
@@ -387,6 +426,7 @@ const planRanges = (
             remove: pair,
             keep: null as Pair | null,
             add: null,
+            bare: false,
         })),
     );
     const group = plans.map((_, index) => index);
@@ -410,6 +450,7 @@ const planRanges = (
     const getsNothing = (step: Step): boolean => {
         const block = step.part.block;
         const target = step.target;
+        if (step.bare) return true;
         if (step.remove || !block || !target) return false;
         if (
             (addsIn.get(block.from) ?? 0) > SOLO_CHECKS &&
@@ -421,6 +462,15 @@ const planRanges = (
         if (wrap.unread) return true;
         return wrap.from === wrap.to && !emptyPairReads(state, tree, block, wrap.from, wrap.marker);
     };
+    // In a selection across several blocks, a part with nothing to wrap (a lone backslash) gets no
+    // empty pair, and one that can't take a pair doesn't keep the others from coming off.
+    for (const steps of plans) {
+        if (steps.length < 2) continue;
+        for (const step of steps) {
+            const { target } = step;
+            step.bare = !!target && (target.from === target.to || getsNothing(step));
+        }
+    }
     const spans = plans.flatMap((steps, index) =>
         steps.flatMap((step) => {
             if (getsNothing(step) || (dropped.has(index) && !step.remove)) return [];
@@ -450,7 +500,7 @@ const planRanges = (
             steps.some((step) =>
                 step.remove
                     ? dropped.has(index) || kept.has(pairKey(step.remove))
-                    : !dropped.has(index),
+                    : !step.bare && !dropped.has(index),
             )
                 ? [root(index)]
                 : [],

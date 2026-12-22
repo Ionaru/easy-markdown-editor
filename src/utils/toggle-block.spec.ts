@@ -7812,9 +7812,9 @@ describe("selections over an empty pair and a backslash", () => {
             6,
             "_",
             null,
-            "x __\\\n\n_a_",
-            [3, 10],
-            [2, 4],
+            "x \\\n\n_a_",
+            [2, 8],
+            [5, 8],
         ],
         [
             "Bold on a selection from a backslash line across a blank line",
@@ -7823,9 +7823,9 @@ describe("selections over an empty pair and a backslash", () => {
             6,
             "**",
             null,
-            "x ****\\\n\n**a**",
-            [4, 14],
-            [2, 6],
+            "x \\\n\n**a**",
+            [2, 10],
+            [5, 10],
         ],
         [
             "Code on a selection from a backslash line across a blank line",
@@ -7834,9 +7834,9 @@ describe("selections over an empty pair and a backslash", () => {
             6,
             "`",
             null,
-            "x ``\\\n\n`a`",
-            [3, 10],
-            [2, 4],
+            "x \\\n\n`a`",
+            [2, 8],
+            [5, 8],
         ],
         [
             "Italic on a cursor before a lone backslash",
@@ -7892,7 +7892,9 @@ describe("selections over an empty pair and a backslash", () => {
         },
     );
 
-    it.each<[string, string, number, number, string, [number, number], string, [number, number]]>([
+    it.each<
+        [string, string, number, number, string, [number, number], string, [number, number], string]
+    >([
         [
             "Italic on a cursor in an empty pair before a lone backslash",
             "x __\\",
@@ -7902,6 +7904,7 @@ describe("selections over an empty pair and a backslash", () => {
             [2, 4],
             "x \\",
             [2, 2],
+            "x __\\",
         ],
         [
             "Italic on a selection over an empty pair, a backslash and a blank line",
@@ -7912,10 +7915,21 @@ describe("selections over an empty pair and a backslash", () => {
             [2, 4],
             "x \\\n\na",
             [2, 6],
+            "x \\\n\n_a_",
         ],
     ])(
         "must remove the pair for %s",
-        (_name, document, anchor, head, style, activeBefore, expectedDocument, expectedRange) => {
+        (
+            _name,
+            document,
+            anchor,
+            head,
+            style,
+            activeBefore,
+            expectedDocument,
+            expectedRange,
+            again,
+        ) => {
             expect.assertions(6);
 
             const editor = getEditor(document, { anchor, head });
@@ -7929,7 +7943,7 @@ describe("selections over an empty pair and a backslash", () => {
             expect(checkBlock(editor, style)).toBeNull();
 
             toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(document);
+            expect(editor.state.doc.toString()).toBe(again);
             expect(before).not.toBeNull();
         },
     );
@@ -9693,4 +9707,98 @@ describe("code pairs that would open a fence on a continuation line", () => {
             expect(editor.state.doc.toString()).toBe(again);
         },
     );
+});
+
+describe("selections with a part that can't take the style", () => {
+    it.each<[string, string, [number, number], string, string, [number, number], boolean, string]>([
+        [
+            "Bold over a word and a lone backslash",
+            "a\n\n\\\n\nb",
+            [0, 6],
+            "**",
+            "**a**\n\n\\\n\nb",
+            [0, 8],
+            true,
+            "a\n\n\\\n\nb",
+        ],
+        [
+            "Code over a lone backslash between words",
+            "a\n\n\\\n\nb",
+            [0, 7],
+            "`",
+            "`a`\n\n\\\n\n`b`",
+            [0, 11],
+            true,
+            "a\n\n\\\n\nb",
+        ],
+        [
+            "Bold over a lone backslash and a bold word",
+            "a\n\n\\\n\n**b**",
+            [0, 11],
+            "**",
+            "**a**\n\n\\\n\n**b**",
+            [0, 15],
+            true,
+            "a\n\n\\\n\nb",
+        ],
+        [
+            "Strikethrough over a lone backslash, a struck word and a bracket",
+            "\\\n\n~~x~~\n\n(`word`",
+            [0, 11],
+            "~~",
+            "\\\n\n~~x~~\n\n~~(~~`word`",
+            [0, 15],
+            true,
+            "\\\n\nx\n\n(`word`",
+        ],
+        [
+            "nothing over lone backslashes only",
+            "\\\n\n\\",
+            [0, 4],
+            "**",
+            "\\\n\n\\",
+            [0, 4],
+            false,
+            "\\\n\n\\",
+        ],
+    ])(
+        "must toggle %s",
+        (_name, document, [anchor, head], style, expected, expectedRange, active, again) => {
+            expect.assertions(5);
+
+            const editor = getEditor(document, { anchor, head });
+            expect(checkBlock(editor, style)).toBeNull();
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(expected);
+            const { main } = editor.state.selection;
+            expect([main.anchor, main.head]).toEqual(expectedRange);
+            expect(checkBlock(editor, style) !== null).toBe(active);
+
+            toggleBlock(editor, style);
+            expect(editor.state.doc.toString()).toBe(again);
+        },
+    );
+
+    it("must read a selection of styled parts and a lone backslash as active", () => {
+        expect.assertions(2);
+
+        const editor = getEditor("**a**\n\n\\\n\n**b**", { anchor: 0, head: 15 });
+        expect(checkBlock(editor, "**")).toEqual({ from: 0, to: 5, content: "a" });
+
+        toggleBlock(editor, "**");
+        expect(editor.state.doc.toString()).toBe("a\n\n\\\n\nb");
+    });
+
+    it("must read a long selection as active after a toggle left a part of it alone", () => {
+        expect.assertions(2);
+
+        const document = `\\\n\n${"word word\n\n".repeat(600)}`.trimEnd();
+        const editor = getEditor(document, { anchor: 0, head: document.length });
+        toggleBlock(editor, "**");
+        expect(checkBlock(editor, "**")).toEqual({ from: 3, to: 16, content: "word word" });
+
+        toggleBlock(editor, "**");
+        expect(editor.state.doc.toString()).toBe(document);
+    });
 });
