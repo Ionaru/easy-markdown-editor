@@ -129,7 +129,7 @@ Most bindings are unchanged (`Mod` = Cmd on macOS, Ctrl elsewhere). Differences:
 
 - **Task list** (`task-list`) has **no default shortcut** in V3. V2 bound the check list to `Shift-Mod-L` (`Shift-Ctrl-L` on Windows/Linux, `Shift-Cmd-L` on macOS).
 - **Tab / Shift-Tab no longer indent lists.** V2 bound them to `tabAndIndentMarkdownList` / `shiftTabAndUnindentMarkdownList`. V3 leaves `Tab` unbound, so it moves focus out of the editor (CodeMirror 6's accessibility default); indent nested list items manually.
-- **Enter no longer continues lists.** V2 bound `Enter` to `newlineAndIndentContinueMarkdownList`, so pressing it inside a list item inserted the next marker. V3 inserts a plain line break; type the next marker yourself.
+- **Enter still continues lists and quotes.** V2 bound `Enter` to `newlineAndIndentContinueMarkdownList`. V3 uses the Markdown keymap from `@codemirror/lang-markdown` instead, so Enter inside a list item or blockquote still inserts the next marker (`- `, `2. `, `- [ ] `, `> `), and Backspace right after an empty marker removes it.
 - **Undo/redo** are now explicit EasyMDE bindings: `Mod-Z` (undo), `Mod-Y` and `Shift-Mod-Z` (redo). V2 leaned on CodeMirror 5's defaults.
 - **Remapping is not supported yet.** The V2 `shortcuts` option is gone and there is currently no replacement.
 
