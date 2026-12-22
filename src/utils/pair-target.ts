@@ -10,6 +10,7 @@ import { EditorState, type Line } from "@codemirror/state";
 import type { MarkdownParser } from "@lezer/markdown";
 
 import {
+    blockText,
     contentLead,
     continuationLead,
     indentedPast,
@@ -32,6 +33,7 @@ import {
     charAfter,
     charAt,
     charBefore,
+    type Edit,
     eachNodeIn,
     hasWordCharacter,
     isEscapable,
@@ -48,6 +50,7 @@ import {
     NODE_STYLES,
     type Pair,
     parsedVariant,
+    sliceEdited,
     type Span,
     STYLE_NODES,
     styleOf,
@@ -80,14 +83,16 @@ const JOINER = "(?:(?:[_'’.-]|\\\\[!-/:-@[-`{-~])+|(?<=\\p{N})[,:](?=\\p{N}))"
 const WORD = new RegExp(`${WORD_PART}(?:${JOINER}${WORD_PART})*`, "gu");
 
 /** The words of a block on the line that holds a position. */
-const wordsAround = (state: EditorState, block: Span, position: number): Span[] => {
+const wordsAround = (state: EditorState, tree: Tree, block: Span, position: number): Span[] => {
     const line = state.doc.lineAt(position);
     const from = Math.max(line.from, block.from);
-    const text = state.sliceDoc(from, Math.min(line.to, block.to));
-    return [...text.matchAll(WORD)].map((match) => ({
-        from: from + match.index,
-        to: from + match.index + match[0].length,
-    }));
+    const to = Math.min(line.to, block.to);
+    return cached(state, tree, `words ${from}-${to}`, () =>
+        [...state.sliceDoc(from, to).matchAll(WORD)].map((match) => ({
+            from: from + match.index,
+            to: from + match.index + match[0].length,
+        })),
+    );
 };
 
 /**
@@ -100,10 +105,12 @@ export const findTarget = (state: EditorState, tree: Tree, part: Part): Span => 
     const trimmed = trimPart(state, part);
     if (trimmed) {
         const { from, to } = trimmed;
-        const first = wordsAround(state, block, from).find(
+        const first = wordsAround(state, tree, block, from).find(
             (word) => word.from < from && from < word.to,
         );
-        const last = wordsAround(state, block, to).find((word) => word.from < to && to < word.to);
+        const last = wordsAround(state, tree, block, to).find(
+            (word) => word.from < to && to < word.to,
+        );
         const target = { from: first?.from ?? from, to: last?.to ?? to };
         const wide = trimBackslash(state, widenToAtom(state, tree, block, target));
         // A selection of only a backslash wraps like a cursor at its start.
@@ -121,7 +128,7 @@ export const findTarget = (state: EditorState, tree: Tree, part: Part): Span => 
         return { from: cursor, to: cursor };
     }
     if (isWordCharacter(charBefore(state, cursor)) || isWordCharacter(charAfter(state, cursor))) {
-        const word = wordsAround(state, block, cursor).find(
+        const word = wordsAround(state, tree, block, cursor).find(
             (w) => w.from <= cursor && cursor <= w.to,
         );
         if (word) return widenToAtom(state, tree, block, word);
@@ -467,9 +474,28 @@ export const wrapTarget = (
     characters: string,
 ): Wrap => {
     const plain = planWrap(state, tree, block, target, characters);
-    // Markers the parser doesn't know pair by the GFM flanking rules too, and get escapes
-    // like Markdown's.
-    const escapes = [false, true];
+    const markdown = isMarkdownMarker(characters);
+    const code = styleOf(characters) === "code";
+    // The wraps the checks below turned down: options often widen to the same span, and a wrap with
+    // nothing to escape comes twice.
+    const failed = new Set<string>();
+    const attempt = (option: Span, mode: WrapMode, exact = false): Wrap | null => {
+        // An option must hold the target (a lone backslash's token trims to the text before it).
+        if (option.from > target.from || option.to < target.to) return null;
+        const wrap = planWrap(state, tree, block, option, characters, mode);
+        const key = `${exact} ${JSON.stringify(wrap)}`;
+        // An empty code pair that would open a fence is no option.
+        if (wrap.unread || failed.has(key)) return null;
+        if (
+            wrapsRender(state, block, [wrap], characters, exact)[0] &&
+            keepsStrays(state, tree, block, wrap, characters) &&
+            escapesKeep(state, tree, block, wrap, characters)
+        ) {
+            return wrap;
+        }
+        failed.add(key);
+        return null;
+    };
     const options = [
         () => target,
         () => widenOverNeighbours(state, tree, block, target, characters),
@@ -479,7 +505,7 @@ export const wrapTarget = (
     ];
     // Last, the whole lines, then the whole block, with their stray markers escaped. Markers the
     // parser doesn't know keep a run they can't pair in as literal text.
-    if (isMarkdownMarker(characters)) {
+    if (markdown) {
         options.push(
             () => widenToLines(state, tree, block, target, false),
             () => widenToLines(state, tree, block, target, true),
@@ -489,18 +515,13 @@ export const wrapTarget = (
     // First a pair the parser reads with exactly the new markers, then one that shares a marker
     // with a run next to it (`**` + `*a*` reads as `*(**a**)*`): sharing first would let a
     // literal run join the new marker (`****_*)a***`) where escaping it (`**\*\*_*)a***`) works.
-    for (const exact of [true, false]) {
+    // (Marker text the parser doesn't know has only one way to pair.)
+    for (const exact of markdown ? [true, false] : [false]) {
         for (const [index, next] of options.entries()) {
             const option = (targets[index] ??= next());
-            // An option must hold the target (a lone backslash's token trims to the text before it).
-            if (option.from > target.from || option.to < target.to) continue;
-            for (const escape of escapes) {
-                const wrap = planWrap(state, tree, block, option, characters, escape);
-                // An empty code pair that would open a fence is no option.
-                if (wrap.unread) continue;
-                if (!wrapsRender(state, block, [wrap], characters, exact)[0]) continue;
-                if (!keepsStrays(state, tree, block, wrap, characters)) continue;
-                if (escapesKeep(state, tree, block, wrap, characters)) return wrap;
+            for (const escape of [false, true]) {
+                const wrap = attempt(option, { escape }, exact);
+                if (wrap) return wrap;
             }
         }
     }
@@ -515,26 +536,19 @@ export const wrapTarget = (
         (span) => !tried.has(`${span.from}-${span.to}`),
     );
     for (const option of [...targets, ...lines, ...wide]) {
-        if (option.from > target.from || option.to < target.to) continue;
-        for (const escape of escapes) {
-            for (const shortest of styleOf(characters) === "code" ? [false, true] : [false]) {
-                const wrap = planWrap(state, tree, block, option, characters, escape, shortest);
-                if (wrap.unread || !wrapsRender(state, block, [wrap], characters)[0]) continue;
-                if (!keepsStrays(state, tree, block, wrap, characters)) continue;
-                if (escapesKeep(state, tree, block, wrap, characters)) return wrap;
+        for (const escape of [false, true]) {
+            for (const shortest of code ? [false, true] : [false]) {
+                const wrap = attempt(option, { escape, shortest });
+                if (wrap) return wrap;
             }
         }
     }
     // Before nothing, the same options with the same-style spans inside kept, nested, where
     // merging them leaves no pair that parses (`*a*__b__` + `_` gives `_*a*__b___`).
-    for (const option of [...targets, ...lines, ...wide]) {
-        if (option.from > target.from || option.to < target.to) continue;
-        for (const escape of escapes) {
-            if (!planWrap(state, tree, block, option, characters, escape).merged.length) continue;
-            const wrap = planWrap(state, tree, block, option, characters, escape, false, true);
-            if (wrap.unread || !wrapsRender(state, block, [wrap], characters)[0]) continue;
-            if (!keepsStrays(state, tree, block, wrap, characters)) continue;
-            if (escapesKeep(state, tree, block, wrap, characters)) return wrap;
+    for (const option of markdown && !code ? [...targets, ...lines, ...wide] : []) {
+        for (const escape of [false, true]) {
+            const wrap = attempt(option, { escape, nest: true });
+            if (wrap) return wrap;
         }
     }
     // No pair at all rather than one that never reads.
@@ -771,6 +785,13 @@ const spansAround = (
     return found.sort((a, b) => a.to - a.from - (b.to - b.from)).slice(0, SEARCH_LIMIT);
 };
 
+/** How `planWrap` plans a pair: see there. */
+interface WrapMode {
+    escape?: boolean;
+    shortest?: boolean;
+    nest?: boolean;
+}
+
 /**
  * The new pair around a target, before the parse check. Same-style pairs inside the target always
  * go, since the new pair styles their text (`**one** and **two**` becomes
@@ -791,9 +812,7 @@ export const planWrap = (
     block: Span,
     requested: Span,
     characters: string,
-    escape = false,
-    shortest = false,
-    nest = false,
+    { escape = false, shortest = false, nest = false }: WrapMode = {},
 ): Wrap => {
     const markdown = isMarkdownMarker(characters);
     let target = requested;
@@ -843,23 +862,19 @@ export const planWrap = (
         if (escape) wrap.escapes = textLiteralsAround(state, tree, block, target, characters);
         return wrap;
     }
-    if (styleOf(characters) !== "code") {
-        if (!nest) {
-            wrap.merged = innerPairs(state, tree, target, characters).filter(
-                (pair) => !uncoversBlock(state, block, target, pair),
-            );
-        }
-        if (escape)
-            wrap.escapes = literalsAround(state, tree, block, target, characters.charAt(0), true);
-        return wrap;
+    const code = styleOf(characters) === "code";
+    if (code || !nest) {
+        wrap.merged = innerPairs(state, tree, target, characters).filter(
+            (pair) => !uncoversBlock(state, block, target, pair),
+        );
     }
-    wrap.merged = innerPairs(state, tree, target, characters).filter(
-        (pair) => !uncoversBlock(state, block, target, pair),
-    );
-    // A stray backtick run that touches the target would join the new marker; escaped, it stays
-    // text (`` \```e`` ``). Backticks inside the target become code text, where a backslash is
-    // literal.
-    if (escape) wrap.escapes = literalsAround(state, tree, block, target, "`", false);
+    // For code, a stray backtick run that touches the target would join the new marker; escaped,
+    // it stays text (`` \```e`` ``). Backticks inside the target become code text, where a
+    // backslash is literal.
+    if (escape) {
+        wrap.escapes = literalsAround(state, tree, block, target, characters.charAt(0), !code);
+    }
+    if (!code) return wrap;
     const escaped = new Set(wrap.escapes);
     const merged = new Set(wrap.merged.flatMap(({ open, close }) => [open.from, close.from]));
     const taken = new Set<number>();
@@ -874,13 +889,7 @@ export const planWrap = (
     let length = characters.length;
     while (taken.has(length)) length++;
     wrap.marker = "`".repeat(length);
-    let content = inside;
-    for (const { open, close } of [...wrap.merged].reverse()) {
-        content =
-            content.slice(0, open.from - target.from) +
-            content.slice(open.to - target.from, close.from - target.from) +
-            content.slice(close.to - target.from);
-    }
+    const content = sliceEdited(state, target.from, target.to, wrap.merged.flatMap(pairCuts));
     wrap.pad = content.startsWith("`") || content.endsWith("`");
     return wrap;
 };
@@ -960,6 +969,12 @@ const strayBackticks = (state: EditorState, tree: Tree, block: Span): Span[] =>
         backtickRuns(state, tree, block).filter((run) => isLiteral(state, tree, run.from)),
     );
 
+/** The edits that take a pair's markers out. */
+export const pairCuts = ({ open, close }: Pair): Edit[] => [
+    { ...open, insert: "" },
+    { ...close, insert: "" },
+];
+
 /**
  * Whether merging a pair would change the blocks: a continuation line without its marker would
  * be blank, which ends the paragraph (`` `\n` `` alone on its lines), or would open a quote, list,
@@ -975,14 +990,7 @@ const uncoversBlock = (state: EditorState, block: Span, target: Span, pair: Pair
         if (line.from <= block.from) return false;
         const start = lineContentStart(state, block, line);
         const end = Math.min(line.to, block.to);
-        let rest = "";
-        for (let at = start; at < end; at++) {
-            if (at === pair.open.from || at === pair.close.from) {
-                at = (at === pair.open.from ? pair.open.to : pair.close.to) - 1;
-            } else {
-                rest += charAt(state, at);
-            }
-        }
+        const rest = sliceEdited(state, start, end, pairCuts(pair));
         if (!rest.trim()) return true;
         if (indentedPast(state, block, line, start)) return false;
         const top = markdownLanguage.parser.parse(`x\n${rest}`).topNode;
@@ -992,11 +1000,19 @@ const uncoversBlock = (state: EditorState, block: Span, target: Span, pair: Pair
 /**
  * A marker character at a position that no parsed span owns, no backslash escapes and no code
  * span or other literal text holds: a backslash there would change the code's text, and a
- * backtick in a code span's content can't close a new code pair.
+ * backtick in a code span's content can't close a new code pair. With `scriptsAsText`, the marks of
+ * Lezer's subscript and superscript are text, as they are to configured marker text: configured `~`
+ * pairs by the GFM rules instead (`~ab~~` has no pair, so its tildes get backslashes).
  */
-const isLiteral = (state: EditorState, tree: Tree, position: number): boolean => {
+const isLiteral = (
+    state: EditorState,
+    tree: Tree,
+    position: number,
+    scriptsAsText = false,
+): boolean => {
     for (let node: SyntaxNode | null = tree.resolveInner(position, 1); node; node = node.parent) {
-        if (node.name.endsWith("Mark") || node.name === "Escape" || LITERAL_NODES.has(node.name)) {
+        if (node.name === "Escape" || LITERAL_NODES.has(node.name)) return false;
+        if (node.name.endsWith("Mark") && !(scriptsAsText && SCRIPT_NODES.has(node.name))) {
             return false;
         }
     }
@@ -1052,30 +1068,13 @@ const textLiteralsAround = (
         characters.includes(charAt(state, at)) &&
         isEscapable(charAt(state, at)) &&
         !owned.has(at) &&
-        isTextLiteral(state, tree, at);
+        isLiteral(state, tree, at, true);
     const found: number[] = [];
     for (let at = target.from - 1; at >= block.from && free(at); at--) found.push(at);
     for (let at = target.from; at < target.to; at++) if (free(at)) found.push(at);
     for (let at = target.to; at < block.to && free(at); at++) found.push(at);
     return found.sort((a, b) => a - b);
 };
-
-/**
- * Whether a character of a configured marker's text is literal: in no code span or other literal
- * node, not escaped, and no marker of a parsed span (an italic's `*`, or `~~` where
- * `~` is configured). Lezer's
- * subscript and superscript marks are text to the toolbar: configured `~` pairs by the GFM
- * rules instead (`~ab~~` has no pair, so its tildes get backslashes).
- */
-const isTextLiteral = (state: EditorState, tree: Tree, position: number): boolean => {
-    for (let node: SyntaxNode | null = tree.resolveInner(position, 1); node; node = node.parent) {
-        if (node.name === "Escape" || LITERAL_NODES.has(node.name)) return false;
-        if (node.name.endsWith("Mark") && !SUB_SUPER_MARKS.has(node.name)) return false;
-    }
-    return backslashesBefore(state, position, 0) % 2 === 0;
-};
-
-const SUB_SUPER_MARKS = new Set(["SubscriptMark", "SuperscriptMark"]);
 
 /** The pairs styled with these markers that lie whole inside the target. */
 const innerPairs = (state: EditorState, tree: Tree, target: Span, characters: string): Pair[] => {
@@ -1304,8 +1303,11 @@ const readsAfter = (text: string, span: SyntaxNode, from: number, to: number): b
     return from < to && span.from <= from && to <= span.to;
 };
 
-/** A table's delimiter row: dashes between pipes, at least one pipe. */
-const DELIMITER_ROW = /^(?=[^|]*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+/**
+ * A table's delimiter row as the preview may read one: dashes between pipes, at least one pipe.
+ * Wider than `DELIMITER_ROW` in `markdown-blocks.ts` (Lezer's), which doesn't match `|---`.
+ */
+const GFM_DELIMITER_ROW = /^(?=[^|]*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 
 /** A line's text without its quote markers and indentation (a deep `>` is text). */
 const lineText = (state: EditorState, line: Line): string =>
@@ -1318,20 +1320,8 @@ const lineText = (state: EditorState, line: Line): string =>
  */
 const isDelimiterRow = (state: EditorState, line: Line): boolean => {
     const text = lineText(state, line);
-    if (!DELIMITER_ROW.test(text) || line.number === 1) return false;
+    if (!GFM_DELIMITER_ROW.test(text) || line.number === 1) return false;
     return rowCells(lineText(state, state.doc.line(line.number - 1))) === rowCells(text);
-};
-
-/** A block's content as `wrapsRender` parses it, without new pairs. */
-const contentText = (state: EditorState, block: Span): string => {
-    let text = contentLead(state, block);
-    for (let line = state.doc.lineAt(block.from); ; line = state.doc.line(line.number + 1)) {
-        if (line.from > block.from) text += "\n" + continuationLead(state, block, line);
-        if (isLazyUnderline(state, block, line)) text += "\\";
-        text += state.sliceDoc(lineContentStart(state, block, line), Math.min(line.to, block.to));
-        if (line.to >= block.to) break;
-    }
-    return text + underlineAfter(state, block);
 };
 
 /** `tables` of a block's content without new pairs, by document and block (one parse each). */
@@ -1343,7 +1333,7 @@ const bareTables = (state: EditorState, block: Span): number => {
     const key = `${block.from}-${block.to}`;
     let count = counts.get(key);
     if (count === undefined) {
-        count = tables(markdownLanguage.parser.parse(contentText(state, block)));
+        count = tables(markdownLanguage.parser.parse(blockText(state, block, [])));
         counts.set(key, count);
     }
     return count;

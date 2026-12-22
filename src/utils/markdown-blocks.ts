@@ -7,14 +7,16 @@
 
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree, language, syntaxTree, syntaxTreeAvailable } from "@codemirror/language";
-import { EditorState, type Line } from "@codemirror/state";
+import { countColumn, EditorState, type Line } from "@codemirror/state";
 
 import {
+    backslashesBefore,
     charAt,
-    column,
+    type Edit,
     eachNodeIn,
     isMarkerCharacter,
     isSpace,
+    sliceEdited,
     type Span,
     type SyntaxNode,
     quoteBase,
@@ -29,6 +31,13 @@ import {
 export interface Part extends Span {
     block: Span | null;
 }
+
+/**
+ * The source of a pattern for the quote and list markers at a line's start. The patterns that
+ * spell out one of their own differ on purpose: `isStarRule`, `MARKERS_ONLY`, `contextOf`'s and
+ * `FENCE_PREFIX`.
+ */
+export const CONTAINER_MARKS = String.raw`(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)))*`;
 
 /** Blocks whose content is inline text that styles apply to. */
 const INLINE_BLOCKS = new Set([
@@ -65,6 +74,14 @@ const CONTAINER_BLOCKS = new Set([
     "ListItem",
     "Table",
 ]);
+
+/** Whether a node is part of the block structure, a table's rows included. */
+export const isBlockNode = (name: string): boolean =>
+    INLINE_BLOCKS.has(name) ||
+    PLAIN_BLOCKS.has(name) ||
+    CONTAINER_BLOCKS.has(name) ||
+    name === "TableHeader" ||
+    name === "TableRow";
 
 const isLeafBlock = (node: SyntaxNode): boolean =>
     INLINE_BLOCKS.has(node.name) ||
@@ -174,7 +191,7 @@ export const indentedPast = (
     line: Line,
     start: number,
 ): boolean => {
-    const width = column(state.sliceDoc(line.from, start), start - line.from);
+    const width = countColumn(state.sliceDoc(line.from, start), 4);
     if (width < 4) return false;
     const first = state.doc.lineAt(block.from);
     const prefix = FIRST_PREFIX.exec(lineHead(state, first))?.[0] ?? "";
@@ -184,14 +201,14 @@ export const indentedPast = (
     const own = /^[ \t>]*/.exec(state.sliceDoc(line.from, start))?.[0] ?? "";
     const marks = (text: string) => text.split(">").length;
     const shift = marks(own) === marks(prefix) ? prefixBase(own) - prefixBase(prefix) : 0;
-    return width >= column(prefix, prefix.length) + shift + 4;
+    return width >= countColumn(prefix, 4) + shift + 4;
 };
 
 /** The quote and list markers and indentation a block's first line starts with. */
-const FIRST_PREFIX = /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)))*[ \t]*/;
+const FIRST_PREFIX = new RegExp(String.raw`^${CONTAINER_MARKS}[ \t]*`);
 
 /** A blank line's text, as Markdown reads one: spaces and tabs only (a no-break space is text). */
-const isBlank = (text: string): boolean => !/[^ \t]/.test(text);
+export const isBlank = (text: string): boolean => !/[^ \t]/.test(text);
 
 /**
  * A line's first characters, enough to tell its block markers and whether it is blank (a longer
@@ -204,7 +221,7 @@ const lineHead = (state: EditorState, line: Line): string =>
 const isUnderlineText = (text: string): boolean => /^(?:=+|-+)[ \t]*$/.test(text);
 
 /** A line that is a thematic break (`***`, `- - -`, `___`), up to three spaces in. */
-const isThematicBreak = (text: string): boolean =>
+export const isThematicBreak = (text: string): boolean =>
     /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(text);
 
 /**
@@ -232,6 +249,9 @@ export const isLazyUnderline = (state: EditorState, block: Span, line: Line): bo
         state.sliceDoc(lineContentStart(state, block, line), Math.min(line.to, block.to)),
     );
 
+/** Text of only quote and list markers and whitespace. */
+const CONTAINER_PREFIX = new RegExp(String.raw`^${CONTAINER_MARKS}[ \t]*$`);
+
 /**
  * What a parse of a block's content alone puts before its first line: a no-break space where the
  * content follows other syntax on its line (a task box, a heading's `#`, a table's pipe), so the
@@ -241,7 +261,7 @@ export const isLazyUnderline = (state: EditorState, block: Span, line: Line): bo
 export const contentLead = (state: EditorState, block: Span): string => {
     const line = state.doc.lineAt(block.from);
     const before = state.sliceDoc(line.from, block.from);
-    return /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)))*[ \t]*$/.test(before) ? "" : "\u00a0";
+    return CONTAINER_PREFIX.test(before) ? "" : "\u00a0";
 };
 
 /** The indentation that keeps a continuation line in its paragraph in a parse of the content. */
@@ -270,9 +290,7 @@ export const continuationLead = (state: EditorState, block: Span, line: Line): s
     if (indentedPast(state, block, line, start)) return CONTINUATION_INDENT;
     if (start === line.from || line.number === 1) return "";
     const above = state.doc.line(line.number - 1);
-    let run = 0;
-    while (above.to - run > above.from && charAt(state, above.to - run - 1) === "\\") run++;
-    return run % 2 === 1 ? " " : "";
+    return backslashesBefore(state, above.to, above.from) % 2 === 1 ? " " : "";
 };
 
 /**
@@ -299,14 +317,47 @@ export const underlineAfter = (state: EditorState, block: Span): string => {
 };
 
 /**
+ * The block's content with some spans cut out, continuation-line prefixes left out (with what
+ * `continuationLead` puts in their place), after what `contentLead` puts first, and a setext
+ * heading's underline after it (`underlineAfter`). With `until`, only the text before that
+ * position (before a lazy underline's escape where it starts the line's text), each line's lead
+ * still read from the whole line: where the position falls in that text.
+ */
+export const blockText = (
+    state: EditorState,
+    block: Span,
+    cuts: Span[],
+    until?: number,
+): string => {
+    const sorted = [...cuts].sort((a, b) => a.from - b.from);
+    const stop = Math.min(block.to, until ?? block.to);
+    let text = contentLead(state, block);
+    for (let line = state.doc.lineAt(block.from); ; line = state.doc.line(line.number + 1)) {
+        let position = lineContentStart(state, block, line);
+        const end = Math.min(line.to, stop);
+        if (line.from > block.from) text += "\n";
+        if (line.from > block.from) text += continuationLead(state, block, line);
+        if (until !== undefined && until <= position) return text;
+        if (isLazyUnderline(state, block, line)) text += "\\";
+        for (const cut of sorted) {
+            if (cut.from < position || cut.from > end) continue;
+            text += state.sliceDoc(position, cut.from);
+            position = cut.to;
+        }
+        text += state.sliceDoc(position, end);
+        if (line.to >= stop) break;
+    }
+    return until === undefined ? text + underlineAfter(state, block) : text;
+};
+
+/**
  * Text that holds only block markers: quote markers, list markers (each followed by whitespace,
  * the last one maybe bare) and a heading's `#`s last. The toolbar's empty pair right after it
  * reads as one (`#**|**`, and `***|**` after a bare bullet).
  */
-export const isBlockPrefix = (text: string): boolean =>
-    /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)))*(?:[ \t]*#{1,6}(?=[ \t]|$))?[ \t]*$/.test(
-        text,
-    );
+export const isBlockPrefix = (text: string): boolean => BLOCK_PREFIX.test(text);
+
+const BLOCK_PREFIX = new RegExp(String.raw`^${CONTAINER_MARKS}(?:[ \t]*#{1,6}(?=[ \t]|$))?[ \t]*$`);
 
 /** A line that is a thematic break of stars, maybe in a quote or list item (`* ***`, `> *****`). */
 export const isStarRule = (text: string): boolean =>
@@ -503,7 +554,7 @@ const cellPart = (state: EditorState, row: SyntaxNode, position: number): Part =
         const from = edges[index] ?? line.from;
         const to = edges[index + 1] ?? line.to;
         if (index === 0 && leading) continue;
-        const blank = /^[ \t]*$/.test(state.sliceDoc(from, to));
+        const blank = isBlank(state.sliceDoc(from, to));
         const last = index === edges.length - 2;
         if (last && blank && (leading ? pipes.length > 1 : spans.length >= columns)) continue;
         spans.push({ from, to });
@@ -598,9 +649,7 @@ const KEPT_REGIONS = 8;
  * Text that stands in for part of the document in a bounded parse, as long as what it replaces so
  * that positions stay: a list item's marker in the indentation of the line a parse starts at.
  */
-export interface Carried extends Span {
-    insert: string;
-}
+type Carried = Edit;
 
 /** Where a bounded parse starts, and what it carries of the blocks it starts inside. */
 export interface ParseStart {
@@ -632,7 +681,10 @@ interface Parsed extends Region {
  * from them (`used`): checkBlock runs on every update while the parser works, and the checks of a
  * toggle read the toggle's tree (`treeAt`).
  */
-const regions = new WeakMap<object, { parsed: Parsed[]; used: Parsed[]; tree: Tree | null }>();
+const regions = new WeakMap<
+    object,
+    { parsed: Parsed[]; used: Parsed[]; tree: Tree | null; base: Tree | null }
+>();
 
 /**
  * How far the parse that built a partial tree got, for the trees `latestTree` gives: CodeMirror's
@@ -643,7 +695,7 @@ const regions = new WeakMap<object, { parsed: Parsed[]; used: Parsed[]; tree: Tr
 const parsedTo = new WeakMap<Tree, number>();
 
 /** How far a tree's parse got: see `parsedTo`. */
-export const parsedLength = (tree: Tree): number => parsedTo.get(tree) ?? tree.length;
+const parsedLength = (tree: Tree): number => parsedTo.get(tree) ?? tree.length;
 
 /**
  * The newest tree the editor's parse has for a state, with how far it got (`parsedLength`). That
@@ -733,7 +785,7 @@ export const readingTreeFor = (state: EditorState, range: Span): Tree | null => 
  * its parse got past the position's line (and the lines after it that `readEnd` adds), else the
  * region parses that reading or toggle used, when one of them holds the position.
  */
-export const treeAt = (state: EditorState, position: number): Tree => {
+const treeAt = (state: EditorState, position: number): Tree => {
     const tree = latestTree(state);
     if (parsedLength(tree) >= readEnd(state, position)) return tree;
     const kept = regions.get(state.doc);
@@ -761,7 +813,7 @@ const regionTree = (state: EditorState, tree: Tree, ranges: readonly Span[]): Tr
         else wanted[wanted.length - 1] = join(last, next);
     }
     let kept = regions.get(state.doc);
-    if (!kept) regions.set(state.doc, (kept = { parsed: [], used: [], tree: null }));
+    if (!kept) regions.set(state.doc, (kept = { parsed: [], used: [], tree: null, base: null }));
     const parsed = kept.parsed;
     const used: Parsed[] = [];
     for (let region of wanted) {
@@ -777,6 +829,13 @@ const regionTree = (state: EditorState, tree: Tree, ranges: readonly Span[]): Tr
     }
     const first = used[0];
     if (!first) return tree;
+    // The same parses over the same partial tree: the tree built from them last time, so results
+    // `cached` for it serve every style and update until the parser gets further.
+    const same =
+        kept.base === tree &&
+        used.length === kept.used.length &&
+        used.every((region, index) => region === kept.used[index]);
+    if (kept.tree && same) return kept.tree;
     // A tree of the document's length with each parse at its offset. Tree is @lezer/common's
     // class, which src doesn't import directly.
     const TreeType = tree.constructor as new (
@@ -786,6 +845,7 @@ const regionTree = (state: EditorState, tree: Tree, ranges: readonly Span[]): Tr
         length: number,
     ) => Tree;
     kept.used = used;
+    kept.base = tree;
     kept.tree = new TreeType(
         first.tree.type,
         used.map((region) => region.tree),
@@ -881,17 +941,13 @@ const parseRegion = (state: EditorState, parsed: Parsed[], region: Region): Pars
 };
 
 /** A span of the document's text with the edits in it made (each as long as what it replaces). */
-const editedSlice = (state: EditorState, span: Span, edits: Carried[]): string => {
-    let text = "";
-    let at = span.from;
-    const inside = edits.filter((edit) => span.from <= edit.from && edit.to <= span.to);
-    for (const edit of inside.sort((a, b) => a.from - b.from)) {
-        if (edit.from < at) continue;
-        text += state.sliceDoc(at, edit.from) + edit.insert;
-        at = edit.to;
-    }
-    return text + state.sliceDoc(at, span.to);
-};
+const editedSlice = (state: EditorState, span: Span, edits: Carried[]): string =>
+    sliceEdited(
+        state,
+        span.from,
+        span.to,
+        edits.filter((edit) => edit.to <= span.to),
+    );
 
 const relative = (spans: Span[], offset: number): Span[] =>
     spans.map((span) => ({ from: span.from - offset, to: span.to - offset }));
@@ -1299,15 +1355,23 @@ interface ItemMark {
     text: string;
 }
 
+/**
+ * The columns between a list marker and its item's content, from the text after the marker: one
+ * when more than four spaces or no text follow it; null for tabs.
+ */
+const contentGap = (rest: string): number | null => {
+    if (/^ *\t/.test(rest)) return null;
+    const spaces = /^ */.exec(rest)?.[0].length ?? 0;
+    return spaces === rest.length || spaces > 4 ? 1 : spaces;
+};
+
 const itemMark = (state: EditorState, item: SyntaxNode): ItemMark | null => {
     const mark = item.getChild("ListMark");
     if (!mark) return null;
     const first = state.doc.lineAt(mark.from);
     const rest = state.sliceDoc(mark.to, first.to);
-    if (/\t/.test(state.sliceDoc(first.from, mark.to)) || /^ *\t/.test(rest)) return null;
-    const spaces = /^ */.exec(rest)?.[0].length ?? 0;
-    // The content starts one space after the marker when more than four or none follow it.
-    const gap = spaces === rest.length || spaces > 4 ? 1 : spaces;
+    const gap = contentGap(rest);
+    if (gap === null || /\t/.test(state.sliceDoc(first.from, mark.to))) return null;
     const column = mark.from - first.from;
     return { column, width: mark.to - mark.from + gap, text: markText(state, mark) };
 };
@@ -1561,10 +1625,8 @@ export const rowCells = (text: string): number => {
 const markWidth = (text: string, mark: SyntaxNode): number | null => {
     const end = text.indexOf("\n", mark.to);
     const rest = text.slice(mark.to, end < 0 ? text.length : end);
-    if (/^ *\t/.test(rest)) return null;
-    const spaces = /^ */.exec(rest)?.[0].length ?? 0;
-    // The content starts one space after the marker when more than four or none follow it.
-    return mark.to - mark.from + (spaces === rest.length || spaces > 4 ? 1 : spaces);
+    const gap = contentGap(rest);
+    return gap === null ? null : mark.to - mark.from + gap;
 };
 
 /**

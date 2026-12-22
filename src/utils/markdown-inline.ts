@@ -5,7 +5,7 @@
  */
 
 import { syntaxTree } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
+import { countColumn, EditorState } from "@codemirror/state";
 
 export interface Span {
     from: number;
@@ -220,15 +220,6 @@ export const eachNodeIn = (
     walk(tree.topNode);
 };
 
-/** The column a position in a line's text sits at, tabs going on to the next multiple of four. */
-export const column = (text: string, index: number): number => {
-    let width = 0;
-    for (let at = 0; at < index; at++) {
-        width = text[at] === "\t" ? width + 4 - (width % 4) : width + 1;
-    }
-    return width;
-};
-
 /**
  * The column a line's text goes on from after a quote mark that ends at `end` (0: the line's
  * start): past the mark and a space or tab after it, as Lezer reads a quote's continuation line,
@@ -236,7 +227,7 @@ export const column = (text: string, index: number): number => {
  */
 export const quoteBase = (text: string, end: number): number => {
     if (end === 0) return 0;
-    const at = column(text, end);
+    const at = countColumn(text, 4, end);
     if (text[end] === "\t") return at + 4 - (at % 4);
     return text[end] === " " ? at + 1 : at;
 };
@@ -254,7 +245,7 @@ export const quotePrefix = (text: string, isMark: (index: number) => boolean): n
     let end = 0;
     for (QUOTE_STEP.lastIndex = 0; QUOTE_STEP.exec(text); QUOTE_STEP.lastIndex = end) {
         const mark = QUOTE_STEP.lastIndex - 1;
-        if (column(text, mark) - quoteBase(text, end) > 3 && !isMark(mark)) break;
+        if (countColumn(text, 4, mark) - quoteBase(text, end) > 3 && !isMark(mark)) break;
         end = mark + 1;
     }
     while (end < text.length && (text[end] === " " || text[end] === "\t")) end++;
@@ -382,6 +373,26 @@ const scanTextPairs = (
         scope.from + open,
         scope.from + close,
     ]);
+};
+
+/** A change to the document: `from`..`to` replaced with `insert`. */
+export type Edit = Span & { insert: string };
+
+/** The document's text from `from` to `to` with the edits in it made, in order of position. */
+export const sliceEdited = (
+    state: EditorState,
+    from: number,
+    to: number,
+    edits: Edit[],
+): string => {
+    let text = "";
+    let at = from;
+    for (const edit of [...edits].sort((a, b) => a.from - b.from)) {
+        if (edit.from < at || edit.from >= to) continue;
+        text += state.sliceDoc(at, edit.from) + edit.insert;
+        at = Math.min(to, edit.to);
+    }
+    return text + state.sliceDoc(at, to);
 };
 
 /** The length of the run of backslashes that ends at a position. */

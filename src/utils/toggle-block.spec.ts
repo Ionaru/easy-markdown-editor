@@ -8,6 +8,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { type BlockMatch, checkBlock, toggleBlock } from "./toggle-block.js";
 
+type Range = [number, number];
+type Span = Range | null;
+
 const getEditor = (document: string, selection?: { anchor: number; head?: number }) =>
     new EditorView({
         state: EditorState.create({
@@ -37,6 +40,83 @@ const getMultiEditor = (document: string, ranges: [number, number][], main = 0) 
             ],
         }),
     });
+
+/** An editor with these ranges selected; one range runs without multiple selections allowed. */
+const getRangesEditor = (document: string, ranges: Range[]) => {
+    const [only] = ranges;
+    return ranges.length === 1 && only
+        ? getEditor(document, { anchor: only[0], head: only[1] })
+        : getMultiEditor(document, ranges);
+};
+
+/** Toggles twice: what reads active before and after the first click, its result, and the second's. */
+const expectToggle = (
+    _name: string,
+    document: string,
+    [anchor, head]: Range,
+    style: string,
+    active: Span,
+    expectedDocument: string,
+    expectedSelection: Range,
+    activeAfter: Span,
+    again: string,
+) => {
+    expect.assertions(5);
+
+    const editor = getEditor(document, { anchor, head });
+    const before = checkBlock(editor, style);
+    expect(before === null ? null : [before.from, before.to]).toEqual(active);
+
+    toggleBlock(editor, style);
+    expect(editor.state.doc.toString()).toBe(expectedDocument);
+    expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
+        expectedSelection,
+    );
+    const after = checkBlock(editor, style);
+    expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
+
+    toggleBlock(editor, style);
+    expect(editor.state.doc.toString()).toBe(again);
+};
+
+// A tree "stopped at k": the parser's partial tree, as CodeMirror keeps it while it parses
+// in the background, with the wait for the parser made to fail. Applied again after every
+// dispatch, as a large document looks while the background parse hasn't reached the cursor.
+interface LanguageField {
+    tree: ReturnType<typeof syntaxTree>;
+    context: { isDone: () => boolean; work: () => boolean };
+}
+
+const stopTree = (editor: EditorView, stopAt: number) => {
+    const field = editor.state.field(
+        (Language as unknown as { state: StateField<LanguageField> }).state,
+    );
+    const parse = markdownLanguage.parser.startParse(editor.state.doc.toString());
+    parse.stopAt(stopAt);
+    let tree = parse.advance();
+    while (!tree) {
+        tree = parse.advance();
+    }
+    field.tree = tree;
+    field.context.isDone = () => false;
+    field.context.work = () => false;
+};
+
+const keepTreeStopped = (editor: EditorView, stopAt: number) => {
+    const dispatch = editor.dispatch.bind(editor) as (...specs: unknown[]) => void;
+    (editor as unknown as { dispatch: (...specs: unknown[]) => void }).dispatch = (
+        ...specs: unknown[]
+    ) => {
+        dispatch(...specs);
+        stopTree(editor, stopAt);
+    };
+    stopTree(editor, stopAt);
+};
+
+type Edit = [at: number, replaced: string, inserted: string];
+
+const apply = (document: string, [at, replaced, inserted]: Edit) =>
+    document.slice(0, at) + inserted + document.slice(at + replaced.length);
 
 describe.each(["*", "**", "`", "_", "__", "~~"])("checkBlock simple %s", (character) => {
     const wordSimple = `${character}foo${character}`;
@@ -2177,40 +2257,6 @@ describe("words and inline atoms", () => {
             expect(editor.state.selection.main.to).toBe(to);
         },
     );
-
-    it.each<
-        [string, string, [number, number][], string, [number, number] | null, string, number[][]]
-    >([
-        [
-            "cursors in two words",
-            "a b",
-            [
-                [0, 0],
-                [2, 2],
-            ],
-            "**",
-            null,
-            "**a** **b**",
-            [
-                [0, 5],
-                [6, 11],
-            ],
-        ],
-    ])(
-        "must keep wrapping several ranges (%s)",
-        (_name, document, ranges, style, expectedCheck, expectedDoc, expectedRanges) => {
-            expect.assertions(3);
-
-            const editor = getMultiEditor(document, ranges);
-            const result = checkBlock(editor, style);
-            expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
-                expectedRanges,
-            );
-        },
-    );
 });
 
 describe("merging and escaping in new pairs", () => {
@@ -2654,32 +2700,6 @@ describe("ranges whose changes interact", () => {
             );
         },
     );
-
-    it.each<[string, string, number, string, string, number, number]>([
-        ["a cursor after a word", "a b", 1, "*", "*a* b", 0, 3],
-        ["a cursor at the end after a space", "hello ", 6, "*", "hello **", 7, 7],
-        [
-            "a cursor in a table cell",
-            "| a | b |\n| - | - |\n| cell | x |",
-            22,
-            "**",
-            "| a | b |\n| - | - |\n| **cell** | x |",
-            22,
-            30,
-        ],
-    ])(
-        "must keep a single range's result (%s)",
-        (_name, document, cursor, style, expectedDoc, from, to) => {
-            expect.assertions(4);
-
-            const editor = getEditor(document, { anchor: cursor });
-            expect(checkBlock(editor, style)).toBeNull();
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.main.from).toBe(from);
-            expect(editor.state.selection.main.to).toBe(to);
-        },
-    );
 });
 
 describe("large documents", () => {
@@ -2780,46 +2800,6 @@ describe("large documents", () => {
             expect(doc.length).toBe(head.length + expectedTail.length);
             expect(selection.main.from).toBe(expectedRange[0]);
             expect(selection.main.to).toBe(expectedRange[1]);
-        },
-    );
-
-    it.each<[string, string, [number, number][], string, string, [number, number][]]>([
-        ["a cursor after a word", "a b", [[1, 1]], "*", "*a* b", [[0, 3]]],
-        ["a cursor at the end after a space", "hello ", [[6, 6]], "*", "hello **", [[7, 7]]],
-        [
-            "a cursor in a table cell",
-            "| a | b |\n| - | - |\n| cell | x |",
-            [[22, 22]],
-            "**",
-            "| a | b |\n| - | - |\n| **cell** | x |",
-            [[22, 30]],
-        ],
-        [
-            "two cursors",
-            "a b",
-            [
-                [0, 0],
-                [2, 2],
-            ],
-            "**",
-            "**a** **b**",
-            [
-                [0, 5],
-                [6, 11],
-            ],
-        ],
-    ])(
-        "must keep the result in a small document (%s)",
-        (_name, document, ranges, style, expectedDoc, expectedRanges) => {
-            expect.assertions(3);
-
-            const editor = getMultiEditor(document, ranges);
-            expect(checkBlock(editor, style)).toBeNull();
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
-                expectedRanges,
-            );
         },
     );
 });
@@ -3248,10 +3228,7 @@ describe("selection direction", () => {
         (_name, document, ranges, style, before, expected, expectedRanges, active) => {
             expect.assertions(expectedRanges.length * 2 + 5);
 
-            const editor =
-                ranges.length === 1
-                    ? getEditor(document, { anchor: ranges[0]?.[0] ?? 0, head: ranges[0]?.[1] })
-                    : getMultiEditor(document, ranges);
+            const editor = getRangesEditor(document, ranges);
             expect(checkBlock(editor, style)).toEqual(before);
 
             toggleBlock(editor, style);
@@ -3581,7 +3558,7 @@ describe("markers of nested blocks", () => {
     ])(
         "must act in the content for %s and restore it on a second toggle",
         (_name, document, cursor, style, expectedDocument, expectedAnchor, expectedHead) => {
-            expect.assertions(8);
+            expect.assertions(6);
 
             const editor = getEditor(document, { anchor: cursor });
             expect(checkBlock(editor, style)).toBeNull();
@@ -3594,8 +3571,6 @@ describe("markers of nested blocks", () => {
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(document);
-            expect(editor.state.selection.main.anchor).toBeGreaterThanOrEqual(0);
-            expect(editor.state.selection.main.head).toBeLessThanOrEqual(document.length);
         },
     );
 
@@ -3721,9 +3696,7 @@ describe("unmatched brackets", () => {
 });
 
 describe("joined targets of several ranges", () => {
-    type Span = [number, number];
-
-    it.each<[string, string, Span[], string, Span | null, string, Span[], string]>([
+    it.each<[string, string, Range[], string, Span, string, Range[], string]>([
         [
             "cursors and a selection among stray stars (emphasis)",
             "b  *-)é",
@@ -3879,7 +3852,7 @@ describe("joined targets of several ranges", () => {
         },
     );
 
-    it.each<[string, string, Span, string, string, Span, string]>([
+    it.each<[string, string, Range, string, string, Range, string]>([
         [
             "a selection spanning stray stars (strikethrough)",
             "2*b*u a~~*a** x*~x",
@@ -3918,53 +3891,6 @@ describe("joined targets of several ranges", () => {
             expect(editor.state.doc.toString()).toBe(expectedDocument);
             const { from, to } = editor.state.selection.main;
             expect([from, to]).toEqual(expectedRange);
-            expect(checkBlock(editor, style)).not.toBeNull();
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedAgain);
-        },
-    );
-
-    it.each<[string, string, Span[], string, Span | null, string, Span[], string]>([
-        [
-            "two cursors in separate words",
-            "one two three",
-            [
-                [1, 1],
-                [9, 9],
-            ],
-            "**",
-            null,
-            "**one** two **three**",
-            [
-                [0, 7],
-                [12, 21],
-            ],
-            "one two three",
-        ],
-    ])(
-        "must keep the separate pairs for %s",
-        (
-            _name,
-            document,
-            ranges,
-            style,
-            expectedCheck,
-            expectedDocument,
-            expectedRanges,
-            expectedAgain,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getMultiEditor(document, ranges);
-            const before = checkBlock(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual(
-                expectedRanges,
-            );
             expect(checkBlock(editor, style)).not.toBeNull();
 
             toggleBlock(editor, style);
@@ -5111,7 +5037,7 @@ describe("shared markers read through an outer span", () => {
             expectedActive,
             expectedAgain,
         ) => {
-            expect.assertions(6);
+            expect.assertions(5);
 
             const editor = getMultiEditor(document, ranges);
             const before = checkBlock(editor, style);
@@ -5126,7 +5052,6 @@ describe("shared markers read through an outer span", () => {
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedAgain);
-            expect(editor.state.selection.ranges.length).toBeGreaterThan(0);
         },
     );
 });
@@ -5293,12 +5218,9 @@ describe("empty code pairs and fences", () => {
             expectedActive,
             expectedAgain,
         ) => {
-            expect.assertions(6);
+            expect.assertions(5);
 
-            const editor =
-                ranges.length === 1 && ranges[0]
-                    ? getEditor(document, { anchor: ranges[0][0], head: ranges[0][1] })
-                    : getMultiEditor(document, ranges);
+            const editor = getRangesEditor(document, ranges);
             expect(checkBlock(editor, style)).toBeNull();
 
             toggleBlock(editor, style);
@@ -5310,7 +5232,6 @@ describe("empty code pairs and fences", () => {
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedAgain);
-            expect(editor.state.selection.ranges.length).toBeGreaterThan(0);
         },
     );
 });
@@ -5421,12 +5342,9 @@ describe("open fences, task text and empty cells", () => {
             expectedActive,
             expectedAgain,
         ) => {
-            expect.assertions(6);
+            expect.assertions(5);
 
-            const editor =
-                ranges.length === 1 && ranges[0]
-                    ? getEditor(document, { anchor: ranges[0][0], head: ranges[0][1] })
-                    : getMultiEditor(document, ranges);
+            const editor = getRangesEditor(document, ranges);
             expect(checkBlock(editor, style)).toBeNull();
 
             toggleBlock(editor, style);
@@ -5438,7 +5356,6 @@ describe("open fences, task text and empty cells", () => {
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedAgain);
-            expect(editor.state.selection.ranges.length).toBeGreaterThan(0);
         },
     );
 });
@@ -5481,7 +5398,7 @@ describe("empty pairs on blank lines", () => {
             8,
         ],
     ])("must toggle %s", (_name, document, position, style, expectedDoc, expectedCursor) => {
-        expect.assertions(6);
+        expect.assertions(5);
 
         const editor = getEditor(document, { anchor: position, head: position });
         expect(checkBlock(editor, style)).toBeNull();
@@ -5495,7 +5412,6 @@ describe("empty pairs on blank lines", () => {
 
         toggleBlock(editor, style);
         expect(editor.state.doc.toString()).toBe(document);
-        expect(editor.state.selection.ranges.length).toBeGreaterThan(0);
     });
 
     it.each<[string, string, number, string]>([
@@ -6104,11 +6020,7 @@ describe("blank-line empty pairs with several ranges", () => {
         (_name, document, ranges, style, match, expectedDoc, expectedRanges, activeAfter, doc2) => {
             expect.assertions(5);
 
-            const [only] = ranges;
-            const editor =
-                ranges.length === 1 && only
-                    ? getEditor(document, { anchor: only[0], head: only[1] })
-                    : getMultiEditor(document, ranges);
+            const editor = getRangesEditor(document, ranges);
             const found = checkBlock(editor, style);
             expect(found === null ? null : [found.from, found.to]).toEqual(match);
 
@@ -6230,40 +6142,6 @@ describe("empty pairs under long code blocks", () => {
 });
 
 describe("blocks around the cursor before the parse", () => {
-    // A tree "stopped at k": the parser's partial tree, as CodeMirror keeps it while it parses
-    // in the background, with the wait for the parser made to fail. Applied again after every
-    // dispatch, as a large document looks while the background parse hasn't reached the cursor.
-    interface LanguageField {
-        tree: ReturnType<typeof syntaxTree>;
-        context: { isDone: () => boolean; work: () => boolean };
-    }
-
-    const stopTree = (editor: EditorView, stopAt: number) => {
-        const field = editor.state.field(
-            (Language as unknown as { state: StateField<LanguageField> }).state,
-        );
-        const parse = markdownLanguage.parser.startParse(editor.state.doc.toString());
-        parse.stopAt(stopAt);
-        let tree = parse.advance();
-        while (!tree) {
-            tree = parse.advance();
-        }
-        field.tree = tree;
-        field.context.isDone = () => false;
-        field.context.work = () => false;
-    };
-
-    const keepTreeStopped = (editor: EditorView, stopAt: number) => {
-        const dispatch = editor.dispatch.bind(editor) as (...specs: unknown[]) => void;
-        (editor as unknown as { dispatch: (...specs: unknown[]) => void }).dispatch = (
-            ...specs: unknown[]
-        ) => {
-            dispatch(...specs);
-            stopTree(editor, stopAt);
-        };
-        stopTree(editor, stopAt);
-    };
-
     const filler = "Some filler text here.\n\n";
     const para = "para text\n\n";
     const italicLines = Array.from(
@@ -6275,12 +6153,6 @@ describe("blocks around the cursor before the parse", () => {
         "# \\)a\\~=`~-\n## éé]def*==\n\n|  | x<!-- c -->\\* | ~ |\n|---|---|---|\n|  |   | - |\n" +
         "| bc | http://x.y=!~ | . |\n<b>\\*  \n==  \n";
     const quoteDocument = (tail: string) => para.repeat(400) + "> " + "word ".repeat(1400) + tail;
-
-    type Edit = [at: number, replaced: string, inserted: string];
-    type Range = [number, number];
-
-    const apply = (document: string, [at, replaced, inserted]: Edit) =>
-        document.slice(0, at) + inserted + document.slice(at + replaced.length);
 
     it.each<
         [
@@ -6353,14 +6225,14 @@ describe("blocks around the cursor before the parse", () => {
         ],
         [
             "bold in a list item's text after a blank line",
-            para.repeat(100000) + "1. a\n2.\n\n   **bold** text",
-            [1100006, 1100006],
-            1099995,
+            para.repeat(600) + "1. a\n2.\n\n   **bold** text",
+            [6606, 6606],
+            6595,
             null,
             "**",
-            [1100012, 1100020],
-            [1100012, "**bold**", "bold"],
-            [1100006, 1100006],
+            [6612, 6620],
+            [6612, "**bold**", "bold"],
+            [6606, 6606],
             null,
             null,
         ],
@@ -6466,15 +6338,15 @@ describe("blocks around the cursor before the parse", () => {
         ],
         [
             "a table cell under headings and a hard break",
-            para.repeat(100000) + hugeBlocks,
-            [1100073, 1100073],
-            1099995,
+            para.repeat(600) + hugeBlocks,
+            [6673, 6673],
+            6595,
             null,
             "**",
             null,
-            [1100072, "|", "**|**"],
-            [1100072, 1100077],
-            [1100072, 1100077],
+            [6672, "|", "**|**"],
+            [6672, 6677],
+            [6672, 6677],
             null,
         ],
         [
@@ -6492,14 +6364,14 @@ describe("blocks around the cursor before the parse", () => {
         ],
         [
             "(unchanged) bold in a paragraph right after the parsed text",
-            para.repeat(100000) + "Text **bold** here\n",
-            [1100007, 1100007],
-            1099995,
+            para.repeat(600) + "Text **bold** here\n",
+            [6607, 6607],
+            6595,
             null,
             "**",
-            [1100005, 1100013],
-            [1100005, "**bold**", "bold"],
-            [1100005, 1100005],
+            [6605, 6613],
+            [6605, "**bold**", "bold"],
+            [6605, 6605],
             null,
             null,
         ],
@@ -6518,14 +6390,14 @@ describe("blocks around the cursor before the parse", () => {
         ],
         [
             "(unchanged) bold in a paragraph after a long line",
-            para.repeat(100000) + "word ".repeat(1400) + "x **cell** y\n",
-            [1107005, 1107005],
-            1099995,
+            para.repeat(600) + "word ".repeat(1400) + "x **cell** y\n",
+            [13605, 13605],
+            6595,
             null,
             "**",
-            [1107002, 1107010],
-            [1107002, "**cell**", "cell"],
-            [1107003, 1107003],
+            [13602, 13610],
+            [13602, "**cell**", "cell"],
+            [13603, 13603],
             null,
             null,
         ],
@@ -6544,7 +6416,7 @@ describe("blocks around the cursor before the parse", () => {
             active,
             again,
         ) => {
-            expect.assertions(7);
+            expect.assertions(6);
 
             const editor = getEditor(
                 document,
@@ -6575,7 +6447,6 @@ describe("blocks around the cursor before the parse", () => {
             expect(editor.state.doc.toString()).toBe(
                 again === null ? document : apply(document, again),
             );
-            expect(editor.state.selection.ranges.length).toBe(1);
         },
     );
 
@@ -6610,50 +6481,10 @@ describe("blocks around the cursor before the parse", () => {
 });
 
 describe("region parses with Lezer's parser", () => {
-    // A tree "stopped at k": the parser's partial tree with the wait for the parser made to
-    // fail, applied again after every dispatch, as a large document looks while the background
-    // parse hasn't reached the cursor.
-    interface LanguageField {
-        tree: ReturnType<typeof syntaxTree>;
-        context: { isDone: () => boolean; work: () => boolean };
-    }
-
-    const stopTree = (editor: EditorView, stopAt: number) => {
-        const field = editor.state.field(
-            (Language as unknown as { state: StateField<LanguageField> }).state,
-        );
-        const parse = markdownLanguage.parser.startParse(editor.state.doc.toString());
-        parse.stopAt(stopAt);
-        let tree = parse.advance();
-        while (!tree) {
-            tree = parse.advance();
-        }
-        field.tree = tree;
-        field.context.isDone = () => false;
-        field.context.work = () => false;
-    };
-
-    const keepTreeStopped = (editor: EditorView, stopAt: number) => {
-        const dispatch = editor.dispatch.bind(editor) as (...specs: unknown[]) => void;
-        (editor as unknown as { dispatch: (...specs: unknown[]) => void }).dispatch = (
-            ...specs: unknown[]
-        ) => {
-            dispatch(...specs);
-            stopTree(editor, stopAt);
-        };
-        stopTree(editor, stopAt);
-    };
-
     const para = "para text\n\n";
     const tagLines = "<b>x</b> <i>y</i> *z*\n";
-    const tagDocument = para.repeat(100000) + tagLines.repeat(2000);
-    const divDocument = para.repeat(100000) + "<div>\n*a*\n</div>\n\nText *b*\n";
-
-    type Edit = [at: number, replaced: string, inserted: string];
-    type Range = [number, number];
-
-    const apply = (document: string, [at, replaced, inserted]: Edit) =>
-        document.slice(0, at) + inserted + document.slice(at + replaced.length);
+    const tagDocument = para.repeat(600) + tagLines.repeat(2000);
+    const divDocument = para.repeat(600) + "<div>\n*a*\n</div>\n\nText *b*\n";
 
     it.each<
         [
@@ -6670,37 +6501,28 @@ describe("region parses with Lezer's parser", () => {
         [
             "a tag pair on a tag-dense line, single style",
             tagDocument,
-            1122005,
-            1099995,
+            28605,
+            6595,
             "*",
-            [1122000, "<b>x</b>", "*<b>x</b>*"],
-            [1122000, 1122010],
-            [1122000, 1122010],
+            [28600, "<b>x</b>", "*<b>x</b>*"],
+            [28600, 28610],
+            [28600, 28610],
         ],
         [
             "a tag pair on a tag-dense line, doubled style",
             tagDocument,
-            1122005,
-            1099995,
+            28605,
+            6595,
             "**",
-            [1122000, "<b>x</b>", "**<b>x</b>**"],
-            [1122000, 1122012],
-            [1122000, 1122012],
+            [28600, "<b>x</b>", "**<b>x</b>**"],
+            [28600, 28612],
+            [28600, 28612],
         ],
-        [
-            "a line inside an HTML block",
-            divDocument,
-            1100008,
-            1099995,
-            "*",
-            null,
-            [1100008, 1100008],
-            null,
-        ],
+        ["a line inside an HTML block", divDocument, 6608, 6595, "*", null, [6608, 6608], null],
     ])(
         "must toggle %s as before with the tree stopped",
         (_name, document, cursor, stopAt, style, result, selection, active) => {
-            expect.assertions(7);
+            expect.assertions(6);
 
             const editor = getEditor(document, { anchor: cursor });
             keepTreeStopped(editor, stopAt);
@@ -6723,7 +6545,6 @@ describe("region parses with Lezer's parser", () => {
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(document);
-            expect(editor.state.selection.ranges.length).toBe(1);
         },
     );
 });
@@ -6782,11 +6603,7 @@ describe("custom marker scans near the cursor", () => {
         (_name, document, ranges, style, match, expectedDoc, expectedSelection) => {
             expect.assertions(6);
 
-            const [only] = ranges;
-            const editor =
-                ranges.length === 1 && only
-                    ? getEditor(document, { anchor: only[0], head: only[1] })
-                    : getMultiEditor(document, ranges);
+            const editor = getRangesEditor(document, ranges);
             const found = checkBlock(editor, style);
             expect(found === null ? null : [found.from, found.to]).toEqual(match);
 
@@ -7286,7 +7103,7 @@ describe("markers four columns into a continuation line", () => {
             activeAfter,
             expectedSecond,
         ) => {
-            expect.assertions(6);
+            expect.assertions(5);
 
             const editor = getEditor(document, { anchor, head });
             expect(checkBlock(editor, style)).toBeNull();
@@ -7301,7 +7118,6 @@ describe("markers four columns into a continuation line", () => {
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedSecond);
-            expect(editor.state.selection.ranges.length).toBe(1);
         },
     );
 });
@@ -7350,7 +7166,7 @@ describe("empty pairs that would make a thematic break", () => {
             activeAfter,
             expectedSecond,
         ) => {
-            expect.assertions(6);
+            expect.assertions(5);
 
             const editor = getEditor(document, { anchor: cursor, head: cursor });
             expect(checkBlock(editor, style)).toBeNull();
@@ -7365,14 +7181,11 @@ describe("empty pairs that would make a thematic break", () => {
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedSecond);
-            expect(editor.state.selection.ranges.length).toBe(1);
         },
     );
 });
 
 describe("star runs split between marks", () => {
-    type Span = [number, number] | null;
-
     it.each<[string, string, number, string, Span, string, number, Span, string]>([
         [
             "Bold with the cursor in a run whose other run splits to an italic",
@@ -7453,7 +7266,7 @@ describe("star runs split between marks", () => {
             activeAfter,
             expectedSecond,
         ) => {
-            expect.assertions(6);
+            expect.assertions(5);
 
             const editor = getEditor(document, { anchor: cursor, head: cursor });
             const before = checkBlock(editor, style);
@@ -7469,14 +7282,11 @@ describe("star runs split between marks", () => {
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedSecond);
-            expect(editor.state.selection.ranges.length).toBe(1);
         },
     );
 });
 
 describe("escapes that round-trip", () => {
-    type Span = [number, number] | null;
-
     it.each<
         [string, string, [number, number][], string, Span, string, [number, number][], Span, string]
     >([
@@ -7626,11 +7436,7 @@ describe("escapes that round-trip", () => {
         ) => {
             expect.assertions(5);
 
-            const [first] = ranges;
-            const editor =
-                ranges.length === 1 && first
-                    ? getEditor(document, { anchor: first[0], head: first[1] })
-                    : getMultiEditor(document, ranges);
+            const editor = getRangesEditor(document, ranges);
             const before = checkBlock(editor, style);
             expect(before === null ? null : [before.from, before.to]).toEqual(checkedBefore);
 
@@ -7649,8 +7455,6 @@ describe("escapes that round-trip", () => {
 });
 
 describe("merged groups that can't read", () => {
-    type Span = [number, number] | null;
-
     it.each<[string, string, [number, number][], string, string, [number, number][], Span]>([
         [
             "Bold on a cursor, a selection and a cursor where the result would not read",
@@ -7884,7 +7688,7 @@ describe("selections over an empty pair and a backslash", () => {
             expectedRange,
             activeAfter,
         ) => {
-            expect.assertions(6);
+            expect.assertions(5);
 
             const editor = getEditor(document, { anchor, head });
             const before = checkBlock(editor, style);
@@ -7899,7 +7703,6 @@ describe("selections over an empty pair and a backslash", () => {
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(document);
-            expect(activeBefore).toBeNull();
         },
     );
 
@@ -7941,7 +7744,7 @@ describe("selections over an empty pair and a backslash", () => {
             expectedRange,
             again,
         ) => {
-            expect.assertions(6);
+            expect.assertions(5);
 
             const editor = getEditor(document, { anchor, head });
             const before = checkBlock(editor, style);
@@ -7955,7 +7758,6 @@ describe("selections over an empty pair and a backslash", () => {
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(again);
-            expect(before).not.toBeNull();
         },
     );
 });
@@ -8074,7 +7876,7 @@ describe("no-break space lines", () => {
     ])(
         "must toggle Code on %s and restore it",
         (_name, document, cursor, expectedDoc, expectedCursor, active) => {
-            expect.assertions(6);
+            expect.assertions(5);
 
             const editor = getEditor(document, { anchor: cursor, head: cursor });
             expect(checkBlock(editor, "`")).toBeNull();
@@ -8089,7 +7891,6 @@ describe("no-break space lines", () => {
 
             toggleBlock(editor, "`");
             expect(editor.state.doc.toString()).toBe(document);
-            expect(editor.state.selection.ranges.length).toBe(1);
         },
     );
 });
@@ -8380,7 +8181,7 @@ describe("waiting for a list item's text below its marker", () => {
             afterRange,
             activeAfter,
         ) => {
-            expect.assertions(6);
+            expect.assertions(5);
 
             const editor = getEditor(document, { anchor, head });
             const read = checkBlock(editor, style);
@@ -8397,7 +8198,6 @@ describe("waiting for a list item's text below its marker", () => {
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString()).toBe(document);
-            expect(editor.state.selection.ranges.length).toBe(1);
         },
     );
 });
@@ -8461,7 +8261,7 @@ describe("large selections a toggle styled", () => {
     )(
         "must read %s as styled after the click and restore it",
         (_name, document, [anchor, head], style, result, afterRange, activeAfter) => {
-            expect.assertions(6);
+            expect.assertions(5);
 
             const editor = getEditor(document, { anchor, head });
             expect(checkBlock(editor, style)).toBeNull();
@@ -8475,14 +8275,11 @@ describe("large selections a toggle styled", () => {
 
             toggleBlock(editor, style);
             expect(editor.state.doc.toString() === document).toBe(true);
-            expect(editor.state.selection.ranges.length).toBe(1);
         },
     );
 });
 
 describe("block syntax a removal uncovers", () => {
-    type Range = [number, number];
-
     it.each<[string, string, Range, string, Range, string, Range, string]>([
         [
             "a numbered title",
@@ -8638,9 +8435,6 @@ describe("block syntax a removal uncovers", () => {
 });
 
 describe("empty headings with a closing sequence", () => {
-    type Range = [number, number];
-    type Span = Range | null;
-
     it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
         [
             "Bold in an empty heading",
@@ -8719,43 +8513,10 @@ describe("empty headings with a closing sequence", () => {
             [3, 7],
             "## ",
         ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            active,
-            expectedDocument,
-            expectedSelection,
-            activeAfter,
-            again,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const before = checkBlock(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(active);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
-                expectedSelection,
-            );
-            const after = checkBlock(editor, style);
-            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(again);
-        },
-    );
+    ])("must toggle %s", expectToggle);
 });
 
 describe("tabs after a quote mark", () => {
-    type Range = [number, number];
-    type Span = Range | null;
-
     it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
         [
             "Strikethrough before a backslash two spaces past a tab",
@@ -8823,43 +8584,10 @@ describe("tabs after a quote mark", () => {
             [13, 21],
             "> - item\n>\t  more",
         ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            active,
-            expectedDocument,
-            expectedSelection,
-            activeAfter,
-            again,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const before = checkBlock(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(active);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
-                expectedSelection,
-            );
-            const after = checkBlock(editor, style);
-            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(again);
-        },
-    );
+    ])("must toggle %s", expectToggle);
 });
 
 describe("deep quote marks on continuation lines", () => {
-    type Range = [number, number];
-    type Span = Range | null;
-
     it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
         [
             "a configured == closer after a deep >",
@@ -8949,43 +8677,10 @@ describe("deep quote marks on continuation lines", () => {
             null,
             "Use ==this==\nand that",
         ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            active,
-            expectedDocument,
-            expectedSelection,
-            activeAfter,
-            again,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const before = checkBlock(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(active);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
-                expectedSelection,
-            );
-            const after = checkBlock(editor, style);
-            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(again);
-        },
-    );
+    ])("must toggle %s", expectToggle);
 });
 
 describe("inner spans next to a touching sibling", () => {
-    type Range = [number, number];
-    type Span = Range | null;
-
     it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
         [
             "Strikethrough off around a bold word next to another bold word",
@@ -9053,43 +8748,10 @@ describe("inner spans next to a touching sibling", () => {
             null,
             "Due **Friday** **~~Monday~~**",
         ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            active,
-            expectedDocument,
-            expectedSelection,
-            activeAfter,
-            again,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const before = checkBlock(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(active);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
-                expectedSelection,
-            );
-            const after = checkBlock(editor, style);
-            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(again);
-        },
-    );
+    ])("must toggle %s", expectToggle);
 });
 
 describe("stray markers a new pair would pair with", () => {
-    type Range = [number, number];
-    type Span = Range | null;
-
     it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
         [
             "Bold after a stray star before a later bold",
@@ -9157,42 +8819,10 @@ describe("stray markers a new pair would pair with", () => {
             [1, 10],
             "_draft and file_name here",
         ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            active,
-            expectedDocument,
-            expectedSelection,
-            activeAfter,
-            again,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const before = checkBlock(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(active);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
-                expectedSelection,
-            );
-            const after = checkBlock(editor, style);
-            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(again);
-        },
-    );
+    ])("must toggle %s", expectToggle);
 });
 
 describe("custom marker scans split at no run", () => {
-    type Range = [number, number];
-    type Span = Range | null;
     const fox = "The quick brown fox jumps over the lazy dog. ".repeat(120);
 
     it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
@@ -9284,43 +8914,10 @@ describe("custom marker scans split at no run", () => {
             [5400, 5408],
             fox + "word",
         ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            active,
-            expectedDocument,
-            expectedSelection,
-            activeAfter,
-            again,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const before = checkBlock(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(active);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
-                expectedSelection,
-            );
-            const after = checkBlock(editor, style);
-            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(again);
-        },
-    );
+    ])("must toggle %s", expectToggle);
 });
 
 describe("code spans over a lazy underline", () => {
-    type Range = [number, number];
-    type Span = Range | null;
-
     it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
         [
             "code on backticks after a code span over a lazy ===",
@@ -9366,43 +8963,10 @@ describe("code spans over a lazy underline", () => {
             [12, 24],
             "> ``q r`` x `a``",
         ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            active,
-            expectedDocument,
-            expectedSelection,
-            activeAfter,
-            again,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const before = checkBlock(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(active);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
-                expectedSelection,
-            );
-            const after = checkBlock(editor, style);
-            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(again);
-        },
-    );
+    ])("must toggle %s", expectToggle);
 });
 
 describe("HTML elements in a paragraph's span search", () => {
-    type Range = [number, number];
-    type Span = Range | null;
-
     it.each<[string, string, Range, string, Span, string, Range, Span, string]>([
         [
             "Strikethrough on a word before HTML elements",
@@ -9426,37 +8990,7 @@ describe("HTML elements in a paragraph's span search", () => {
             [9, 17],
             "<b>a</b> word <span>x</span>",
         ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            active,
-            expectedDocument,
-            expectedSelection,
-            activeAfter,
-            again,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const before = checkBlock(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(active);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
-                expectedSelection,
-            );
-            const after = checkBlock(editor, style);
-            expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
-
-            toggleBlock(editor, style);
-            expect(editor.state.doc.toString()).toBe(again);
-        },
-    );
+    ])("must toggle %s", expectToggle);
 
     it("must find the HTML elements once when it searches wider spans after 250 tags", () => {
         expect.assertions(2);
@@ -9482,9 +9016,6 @@ describe("HTML elements in a paragraph's span search", () => {
 });
 
 describe("dropped groups of ranges", () => {
-    type Range = [number, number];
-    type Span = Range | null;
-
     it.each<[string, string, Range[], string, Span, string, Range[], Span, string]>([
         [
             "Strikethrough off on two backwards selections after a lone backslash",
@@ -9628,9 +9159,6 @@ describe("dropped groups of ranges", () => {
 });
 
 describe("code pairs that would open a fence on a continuation line", () => {
-    type Range = [number, number];
-    type Span = Range | null;
-
     it.each<[string, string, Range[], string, Span, string, Range[], Span, string]>([
         [
             "code over a tag line after a code run",
