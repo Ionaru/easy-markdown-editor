@@ -1,3 +1,5 @@
+import { StateEffect } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { EasyMDE, type IEasyMDEPlugin } from "./easymde.js";
@@ -126,6 +128,40 @@ describe("EasyMDE", () => {
         const placeholderEl = editor.container.querySelector(".cm-placeholder");
         expect(placeholderEl).not.toBeNull();
         expect(placeholderEl?.textContent).toBe("Write something…");
+    });
+
+    it("enables native spellcheck and leaves autocorrect and autocapitalize off by default", () => {
+        const editor = createEditor();
+
+        const content = editor.codemirror.contentDOM;
+        expect(content.getAttribute("spellcheck")).toBe("true");
+        expect(content.getAttribute("autocorrect")).toBe("off");
+        expect(content.getAttribute("autocapitalize")).toBe("off");
+    });
+
+    it("applies the nativeSpellcheck, autocorrect and autocapitalize options to the content", () => {
+        const editor = createEditor({
+            nativeSpellcheck: false,
+            autocorrect: true,
+            autocapitalize: true,
+        });
+
+        const content = editor.codemirror.contentDOM;
+        expect(content.getAttribute("spellcheck")).toBe("false");
+        expect(content.getAttribute("autocorrect")).toBe("on");
+        expect(content.getAttribute("autocapitalize")).toBe("on");
+    });
+
+    it("lets a contentAttributes extension override the spellcheck option", () => {
+        const editor = createEditor();
+
+        editor.codemirror.dispatch({
+            effects: StateEffect.appendConfig.of(
+                EditorView.contentAttributes.of({ spellcheck: "false" }),
+            ),
+        });
+
+        expect(editor.codemirror.contentDOM.getAttribute("spellcheck")).toBe("false");
     });
 
     it("unmounts plugins on destroy", () => {

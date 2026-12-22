@@ -82,7 +82,7 @@ V2 bundled a `typo.js`-based spellchecker. Issue #447 comments suggest dropping 
 **Recommendation:** **A**.  
 Browser spellcheck has improved significantly; every major browser supports it in contenteditable. Keeping a JS spellchecker adds bundle size, a stale dictionary dependency, and maintenance burden for limited incremental value.
 
-**Status:** open
+**Status:** resolved (**A**) — `nativeSpellcheck` (default `true`) sets `spellcheck` on the CodeMirror content element; see [milestone-e-post-stable.md](milestone-e-post-stable.md) **E6**.
 
 ---
 

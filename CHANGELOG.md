@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- `nativeSpellcheck`, `autocorrect` and `autocapitalize` options ([#644]). The browser's native spellcheck runs in the editor again by default, as in V2; `autocorrect` and `autocapitalize` stay off unless set to `true`.
+
 ### Fixed
 
 - Security issues in the bundled `dompurify` dependency.

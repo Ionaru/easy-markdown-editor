@@ -46,6 +46,9 @@ Every option is optional except `element`. Names and defaults below match the so
 | ------------------ | --------------------- | ----------- | --------------------------------------------------------------------------------------------------- |
 | `element`          | `HTMLTextAreaElement` | required    | The `<textarea>` the editor wraps. Throws a `TypeError` if it is not a textarea.                    |
 | `placeholder`      | `string`              | `undefined` | Placeholder text shown while the editor is empty.                                                   |
+| `nativeSpellcheck` | `boolean`             | `true`      | Let the browser's native spellchecker run in the editor (sets `spellcheck` on the content).         |
+| `autocorrect`      | `boolean`             | `false`     | Allow browser autocorrect, such as on iOS (sets `autocorrect` on the content).                      |
+| `autocapitalize`   | `boolean`             | `false`     | Allow automatic capitalisation on virtual keyboards (sets `autocapitalize` on the content).         |
 | `theme`            | `string`              | `undefined` | Applies a named theme by setting `data-easymde-theme` on the container. See [Theming](#theming).    |
 | `trimInitialValue` | `boolean`             | `true`      | Trim leading/trailing whitespace from the textarea value at construct time.                         |
 | `forceSync`        | `boolean`             | `undefined` | Mirror content to the textarea on every change. Off by default; sync otherwise runs on form submit. |

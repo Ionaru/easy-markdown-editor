@@ -198,6 +198,15 @@ export class EasyMDE {
 
         const extensions: Extension[] = [
             EditorView.lineWrapping,
+            // CodeMirror turns spellcheck, autocorrect and autocapitalize off on its content
+            // element. Low precedence, so contentAttributes from other extensions still win.
+            Prec.low(
+                EditorView.contentAttributes.of({
+                    spellcheck: String(this.#options.nativeSpellcheck),
+                    autocorrect: this.#options.autocorrect ? "on" : "off",
+                    autocapitalize: this.#options.autocapitalize ? "on" : "off",
+                }),
+            ),
             // Theme-aware caret and selection. CodeMirror's base theme hardcodes a black
             // caret and a light selection background, both of which disappear in dark mode;
             // routing them through CSS variables keeps them visible in either scheme.
