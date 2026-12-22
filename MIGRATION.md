@@ -79,7 +79,7 @@ Notes:
 
 - **`element`** is now **required** and must be an `HTMLTextAreaElement`. V2's fallback to the first `<textarea>` on the page (`new EasyMDE()`) is gone; omitting `element`, or passing any other element, throws a `TypeError`.
 - **`status` → `statusbar`.** V2 accepted a boolean or an array of custom status items. V3 accepts only a boolean; custom status items were dropped.
-- **`blockStyles`** gains a `strikethrough` marker (default `~~`), and `code` changed meaning: in V2 it was the code _fence_ (default three backticks), in V3 it is the **inline** code marker (default `` ` ``). The `code-block` button no longer reads `blockStyles` at all.
+- **`blockStyles` → `inlineStyles`.** It gains a `strikethrough` marker (default `~~`), and `code` changed meaning: in V2 it was the code _fence_ (default three backticks), in V3 it is the **inline** code marker (default `` ` ``). The `code-block` button does not read `inlineStyles` at all.
 - **`insertTexts`** changed in three ways: the `uploadedImage` entry is gone (no image upload); `table` and `horizontalRule` are now single strings holding the whole template rather than `[prefix, suffix]` pairs (`link` and `image` are still pairs); and the `#url#` placeholder is gone, because V3 splices the prompted URL in before the first `)` of the suffix. Write `["[", "](https://)"]`, not `["[", "](#url#)"]`.
 - **`previewRender`** must return a string. V2's "return `null` to keep the default HTML" is gone.
 - **`theme`** changed meaning: in V2 it was a CodeMirror theme name; in V3 it is a hook that sets `data-easymde-theme` for your own CSS variables (see [Theming](README.md#theming)).

@@ -69,7 +69,7 @@ Every option is optional except `element`. Names and defaults below match the so
 
 | Option                 | Type                                         | Default                                                         | Description                                                                                       |
 | ---------------------- | -------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `blockStyles`          | `{ bold?, italic?, strikethrough?, code? }`  | ``{ bold: "**", italic: "*", strikethrough: "~~", code: "`" }`` | Markers used by the bold/italic/strikethrough/code buttons. `code` is the **inline** code marker. |
+| `inlineStyles`         | `{ bold?, italic?, strikethrough?, code? }`  | ``{ bold: "**", italic: "*", strikethrough: "~~", code: "`" }`` | Markers used by the bold/italic/strikethrough/code buttons. `code` is the **inline** code marker. |
 | `unorderedListStyle`   | `"*" \| "-" \| "+"`                          | `"*"`                                                           | Bullet character used for unordered lists.                                                        |
 | `orderedListDelimiter` | `"." \| ")"`                                 | `"."`                                                           | Delimiter after the number in ordered lists.                                                      |
 | `promptURLs`           | `boolean`                                    | `false`                                                         | Prompt for the URL when inserting a link/image instead of a placeholder.                          |

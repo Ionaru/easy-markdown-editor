@@ -2,7 +2,7 @@ import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-    DEFAULT_BLOCK_STYLES,
+    DEFAULT_INLINE_STYLES,
     resolveOptions,
     type InputOptions,
     type Options,
@@ -20,7 +20,7 @@ describe("resolveOptions", () => {
         expect(resolved.toolbar).toBe(true);
         expect(resolved.statusbar).toBe(true);
         expect(resolved.trimInitialValue).toBe(true);
-        expect(resolved.blockStyles).toEqual(DEFAULT_BLOCK_STYLES);
+        expect(resolved.inlineStyles).toEqual(DEFAULT_INLINE_STYLES);
     });
 
     it("defaults insertTexts.link and insertTexts.image to symmetric templates", () => {
@@ -91,16 +91,16 @@ describe("resolveOptions", () => {
         expect(resolved.toolbar).toEqual(["bold", "|", "italic"]);
     });
 
-    it("merges blockStyles field-wise with defaults", () => {
+    it("merges inlineStyles field-wise with defaults", () => {
         const element = makeElement();
 
         const resolved = resolveOptions({
             element,
-            blockStyles: { bold: "__", italic: "_" },
+            inlineStyles: { bold: "__", italic: "_" },
         });
 
-        expect(resolved.blockStyles).toEqual({
-            ...DEFAULT_BLOCK_STYLES,
+        expect(resolved.inlineStyles).toEqual({
+            ...DEFAULT_INLINE_STYLES,
             bold: "__",
             italic: "_",
         });

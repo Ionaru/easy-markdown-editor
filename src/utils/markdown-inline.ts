@@ -1,7 +1,7 @@
 /**
  * Inline markdown as the toolbar's style toggles see it: character classes, the marker pairs of
  * styled spans, and the literal nodes (code spans, autolinks, HTML tags, ...) that a new pair
- * can't go inside. Shared by `toggle-block.ts` and `pair-target.ts`.
+ * can't go inside. Shared by `toggle-inline-style.ts` and `pair-target.ts`.
  */
 
 import { syntaxTree } from "@codemirror/language";

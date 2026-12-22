@@ -72,7 +72,7 @@ import {
     wrapTarget,
 } from "./pair-target.js";
 
-export interface BlockMatch {
+export interface InlineStyleMatch {
     from: number;
     to: number;
     content: string;
@@ -87,12 +87,15 @@ interface Step {
 }
 
 /**
- * Checks whether the selection matches a formatted block of text. A selection across several
+ * Finds the inline style around the selection, or `null` without one. A selection across several
  * blocks matches when every block's part of it does, leaving out parts that can't take the style
  * (a paragraph of one backslash); reading costs time linear in the number of parts, and stops at
  * the first part outside the style.
  */
-export const checkBlock = (editor: EditorView, characters: string): BlockMatch | null => {
+export const findInlineStyle = (
+    editor: EditorView,
+    characters: string,
+): InlineStyleMatch | null => {
     const { state } = editor;
     const range = madeStart(state, characters) ?? state.selection.main;
     const tree = readingTreeFor(state, range);
@@ -162,10 +165,10 @@ const madeStart = (state: EditorState, characters: string): Span | null => {
 };
 
 /**
- * Toggles a block of text to be formatted. Only the main selection is toggled: the editor doesn't
- * support several.
+ * Toggles an inline style, such as bold or inline code, on the selection. Only the main selection is
+ * toggled: the editor doesn't support several.
  */
-export const toggleBlock = (editor: EditorView, characters: string) => {
+export const toggleInlineStyle = (editor: EditorView, characters: string) => {
     const { state } = editor;
     const range = state.selection.main;
     const steps = planSteps(state, range, characters);

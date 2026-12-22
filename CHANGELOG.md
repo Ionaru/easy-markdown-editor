@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### BREAKING CHANGES
+
+- The `blockStyles` option is renamed to `inlineStyles`, since it holds the markers of inline styles. Its fields and defaults are unchanged.
+
 ### Fixed
 
 - Security issues in the bundled `dompurify` dependency.

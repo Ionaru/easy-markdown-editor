@@ -675,7 +675,7 @@ interface Parsed extends Region {
 
 /**
  * The region parses of a document, newest last, and the tree the last reading or toggle built
- * from one of them (`used`): checkBlock runs on every update while the parser works, and the checks of a
+ * from one of them (`used`): findInlineStyle runs on every update while the parser works, and the checks of a
  * toggle read the toggle's tree (`treeAt`).
  */
 const regions = new WeakMap<
