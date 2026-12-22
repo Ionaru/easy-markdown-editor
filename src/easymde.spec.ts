@@ -164,6 +164,36 @@ describe("EasyMDE", () => {
         expect(editor.container.classList.contains("preview-active")).toBe(false);
     });
 
+    it("leaves focus where it was on construct by default", () => {
+        const input = document.createElement("input");
+        document.body.append(input);
+        input.focus();
+
+        const editor = new EasyMDE({ element: createTextArea("# Hello") });
+
+        expect(document.activeElement).toBe(input);
+        expect(editor.codemirror.hasFocus).toBe(false);
+    });
+
+    it("focuses the editor on construct with autofocus: true", () => {
+        const input = document.createElement("input");
+        document.body.append(input);
+        input.focus();
+
+        const editor = new EasyMDE({ element: createTextArea("# Hello"), autofocus: true });
+
+        expect(editor.codemirror.dom.contains(document.activeElement)).toBe(true);
+    });
+
+    it("focuses the editor on construct when the textarea has the autofocus attribute", () => {
+        const textArea = createTextArea("# Hello");
+        textArea.autofocus = true;
+
+        const editor = new EasyMDE({ element: textArea });
+
+        expect(editor.codemirror.dom.contains(document.activeElement)).toBe(true);
+    });
+
     it("moves focus to the preview pane when preview opens", () => {
         const editor = new EasyMDE({ element: createTextArea("# Hello") });
         const preview = editor.container.querySelector<HTMLElement>(".easymde-preview");

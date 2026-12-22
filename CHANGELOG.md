@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- `autofocus` option ([#645]). The editor no longer takes focus when it is created unless `autofocus` is `true` or the `<textarea>` has the `autofocus` attribute.
+
 ### Fixed
 
 - Security issues in the bundled `dompurify` dependency.
