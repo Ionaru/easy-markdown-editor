@@ -261,6 +261,10 @@ export class EasyMDE {
             }),
         );
 
+        if (this.#options.codemirrorExtensions) {
+            extensions.push(this.#options.codemirrorExtensions);
+        }
+
         this.#element.hidden = true;
         const initialDoc = this.#options.trimInitialValue
             ? this.#element.value.trim()

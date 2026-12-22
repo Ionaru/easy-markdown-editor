@@ -7,12 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- `EditorView`, `EditorState`, `keymap`, `Prec`, `StateEffect`, `Compartment` and the `Extension` type are exported from the package entry ([#641]). They come from the bundled CodeMirror, so extensions built from them work with the editor; a separately installed `@codemirror/*` package is a different instance.
+
 ### Fixed
 
 - Security issues in the bundled `dompurify` dependency.
 - Toolbar list buttons (task, unordered and ordered) not detecting indented list items, which inserted a second marker at the start of the line ([#635]). Indentation is now kept, and nested lines are numbered per level.
 - Toolbar showing the wrong state for an empty bold or strikethrough pair, such as the `****` left by clicking Bold with nothing selected: Italic showed as active instead of Bold ([#646]). Clicking the button again now removes the empty pair instead of adding another one.
 - Toolbar style buttons wrapping an empty pair of another style instead of nesting inside it, such as clicking Italic in the `****` left by Bold, which selected the markers so typing replaced them ([#653]). The new pair is now inserted at the cursor, and the cursor stays between its markers.
+- `codemirrorExtensions` option being ignored ([#641]). Extensions passed through it are now added to the editor after the built-in ones, so a keymap or `EditorView.updateListener` takes effect.
 
 ## [3.0.0-beta.1] - 2026-08-09
 

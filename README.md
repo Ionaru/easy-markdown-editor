@@ -42,13 +42,14 @@ Every option is optional except `element`. Names and defaults below match the so
 
 ### Core
 
-| Option             | Type                  | Default     | Description                                                                                         |
-| ------------------ | --------------------- | ----------- | --------------------------------------------------------------------------------------------------- |
-| `element`          | `HTMLTextAreaElement` | required    | The `<textarea>` the editor wraps. Throws a `TypeError` if it is not a textarea.                    |
-| `placeholder`      | `string`              | `undefined` | Placeholder text shown while the editor is empty.                                                   |
-| `theme`            | `string`              | `undefined` | Applies a named theme by setting `data-easymde-theme` on the container. See [Theming](#theming).    |
-| `trimInitialValue` | `boolean`             | `true`      | Trim leading/trailing whitespace from the textarea value at construct time.                         |
-| `forceSync`        | `boolean`             | `undefined` | Mirror content to the textarea on every change. Off by default; sync otherwise runs on form submit. |
+| Option                 | Type                  | Default     | Description                                                                                                   |
+| ---------------------- | --------------------- | ----------- | ------------------------------------------------------------------------------------------------------------- |
+| `element`              | `HTMLTextAreaElement` | required    | The `<textarea>` the editor wraps. Throws a `TypeError` if it is not a textarea.                              |
+| `placeholder`          | `string`              | `undefined` | Placeholder text shown while the editor is empty.                                                             |
+| `theme`                | `string`              | `undefined` | Applies a named theme by setting `data-easymde-theme` on the container. See [Theming](#theming).              |
+| `trimInitialValue`     | `boolean`             | `true`      | Trim leading/trailing whitespace from the textarea value at construct time.                                   |
+| `forceSync`            | `boolean`             | `undefined` | Mirror content to the textarea on every change. Off by default; sync otherwise runs on form submit.           |
+| `codemirrorExtensions` | `Extension`           | `undefined` | Extra CodeMirror 6 extensions, added after the built-in ones. See the [Plugin API](#plugin-api) interop note. |
 
 ### Toolbar
 
@@ -98,11 +99,10 @@ Naming here matches [plugins-and-extensions.md §4](spec/plugins-and-extensions.
 
 These are accepted by the type but **not consumed yet**. They are documented so the roadmap is visible; setting them today has no effect.
 
-| Option                                                     | Status                                                                                                               |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `codemirrorExtensions`                                     | Intended as the CodeMirror 6 escape hatch, but currently inert: extra extensions are not applied. Do not rely on it. |
-| `indentWithTabs`, `tabSize`, `lineWrapping`, `lineNumbers` | Declared but not read. Line wrapping is always on; there are no line numbers.                                        |
-| `minHeight`, `maxHeight`                                   | Declared but not read. Min height is a fixed `300px` in the stylesheet (retheme via CSS).                            |
+| Option                                                     | Status                                                                                    |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `indentWithTabs`, `tabSize`, `lineWrapping`, `lineNumbers` | Declared but not read. Line wrapping is always on; there are no line numbers.             |
+| `minHeight`, `maxHeight`                                   | Declared but not read. Min height is a fixed `300px` in the stylesheet (retheme via CSS). |
 
 Lifecycle callbacks beyond `onToggleFullScreen` are a separate case: they are **not declared at all**. Names such as `onDocumentChange`, `onPreviewToggle` and `onLayoutModeChange` are illustrative of the proposal in [plugins §7.2](spec/plugins-and-extensions.md) and are not part of `InputOptions`, so passing them is a type error rather than a silent no-op. They are targeted at a future 3.x release.
 
@@ -253,7 +253,23 @@ interface IEasyMDEPlugin {
 
 There is no separate event bus. Plugins observe editor state through `editor.codemirror`, the live `EditorView`.
 
-> **Note on CodeMirror interop.** The published bundle **inlines its own copy** of `@codemirror/*`. CodeMirror recognises state effects by object identity, so an effect built from a separately installed `@codemirror/state` (for example `StateEffect.appendConfig.of(EditorView.updateListener.of(...))`) is **silently ignored** by the bundled instance: no error, no listener. Until the CodeMirror packages are exposed as peer dependencies, observe the editor through its DOM (as below) or drive updates from your own code. Reading and dispatching through `editor.codemirror` works normally.
+> **Note on CodeMirror interop.** The published bundle **inlines its own copy** of `@codemirror/*`. CodeMirror recognises extensions and state effects by object identity, so anything built from a separately installed `@codemirror/state` or `@codemirror/view` is a different instance: an effect such as `StateEffect.appendConfig.of(EditorView.updateListener.of(...))` is **silently ignored**, and an extension passed to `codemirrorExtensions` makes the constructor throw `Unrecognized extension value in extension set`. Import the CodeMirror pieces from `easymde` instead: `EditorView`, `EditorState`, `keymap`, `Prec`, `StateEffect`, `Compartment` and the `Extension` type are re-exported from the bundled copy. Reading and dispatching through `editor.codemirror` works normally.
+
+> Extensions in `codemirrorExtensions` are added after EasyMDE's own, so at equal precedence the built-in key bindings run first; wrap a keymap in `Prec.highest` to take priority over them.
+
+```ts
+import { EasyMDE, EditorView, keymap } from "easymde";
+
+new EasyMDE({
+    element,
+    codemirrorExtensions: [
+        keymap.of([{ key: "Alt-q", run: () => true }]),
+        EditorView.updateListener.of((update) => {
+            if (update.docChanged) console.log(update.state.doc.toString());
+        }),
+    ],
+});
+```
 
 Beyond `mount`/`unmount`, `onToggleFullScreen` is the only option-level lifecycle callback today; the others are [not declared at all yet](#planned--not-yet-wired).
 
