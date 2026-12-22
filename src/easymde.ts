@@ -2,7 +2,7 @@ import { history } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { EditorState, type Extension, Prec } from "@codemirror/state";
-import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
+import { drawSelection, EditorView, keymap, lineNumbers, placeholder } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 
 import { AlreadyConstructedError } from "./errors/already-constructed-error.js";
@@ -197,7 +197,6 @@ export class EasyMDE {
         ]);
 
         const extensions: Extension[] = [
-            EditorView.lineWrapping,
             // Theme-aware caret and selection. CodeMirror's base theme hardcodes a black
             // caret and a light selection background, both of which disappear in dark mode;
             // routing them through CSS variables keeps them visible in either scheme.
@@ -248,6 +247,14 @@ export class EasyMDE {
             extensions.push(placeholder(this.#options.placeholder));
         }
 
+        if (this.#options.lineWrapping !== false) {
+            extensions.push(EditorView.lineWrapping);
+        }
+
+        if (this.#options.lineNumbers) {
+            extensions.push(lineNumbers());
+        }
+
         this.#sideBySideDebouncedRender = debounce(() => {
             if (this.isSideBySideActive()) {
                 this.#preview?.render(this.value);
@@ -279,6 +286,14 @@ export class EasyMDE {
         const easyMDEContainer = this.#createContainer();
         if (this.#options.theme) {
             easyMDEContainer.dataset.easymdeTheme = this.#options.theme;
+        }
+        // As in V2, maxHeight is a fixed height for the editing area, so it replaces minHeight.
+        const minHeight = this.#options.maxHeight ?? this.#options.minHeight;
+        if (minHeight) {
+            easyMDEContainer.style.setProperty("--easymde-min-height", minHeight);
+        }
+        if (this.#options.maxHeight) {
+            easyMDEContainer.style.setProperty("--easymde-max-height", this.#options.maxHeight);
         }
         this.#element.insertAdjacentElement("afterend", easyMDEContainer);
         this.#container = easyMDEContainer;

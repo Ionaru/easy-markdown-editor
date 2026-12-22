@@ -160,9 +160,9 @@ Fix: drop `@codemirror/*` from `alwaysBundle` and declare those packages as `pee
 
 These are declared in `InputOptions` but never read, which forces the README to carry a "not wired" caveat table:
 
-`codemirrorExtensions`, `indentWithTabs`, `tabSize`, `lineWrapping`, `lineNumbers`, `minHeight`, `maxHeight`.
+`codemirrorExtensions`, `indentWithTabs`, `tabSize`.
 
-Each needs a decision: implement it, or delete it from the type so the surface stops promising it. `codemirrorExtensions` is the important one, since it is the intended CM6 escape hatch and pairs naturally with E9. `minHeight` / `maxHeight` currently exist only as a hard-coded `300px` in `styles.scss`.
+Each needs a decision: implement it, or delete it from the type so the surface stops promising it. `codemirrorExtensions` is the important one, since it is the intended CM6 escape hatch and pairs naturally with E9. `lineWrapping`, `lineNumbers`, `minHeight` and `maxHeight` are wired up now (#647).
 
 ## E11 — Lifecycle callbacks
 

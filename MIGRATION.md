@@ -73,7 +73,7 @@ V3 has **no default export** and no CommonJS build: `require("easymde")` and `im
 
 ## Options that carried over
 
-These keep the same name and meaning: `placeholder`, `forceSync`, `toolbar`, `hideIcons`, `showIcons`, `unorderedListStyle`, `promptURLs`, `promptTexts`, `previewRender`, `renderingConfig.markedOptions`, `renderingConfig.sanitizerFunction`, `syncSideBySidePreviewScroll`, `sideBySideFullscreen`, `onToggleFullScreen`.
+These keep the same name and meaning: `placeholder`, `forceSync`, `toolbar`, `hideIcons`, `showIcons`, `unorderedListStyle`, `promptURLs`, `promptTexts`, `previewRender`, `renderingConfig.markedOptions`, `renderingConfig.sanitizerFunction`, `syncSideBySidePreviewScroll`, `sideBySideFullscreen`, `onToggleFullScreen`, `lineWrapping`, `lineNumbers`, `minHeight`, `maxHeight`.
 
 Notes:
 
@@ -98,7 +98,7 @@ No equivalent in V3:
 - **Font Awesome:** `autoDownloadFontAwesome`.
 - **Shortcuts:** `shortcuts` (keybinding overrides are not supported yet; see [Keyboard shortcut differences](#keyboard-shortcut-differences)).
 
-Declared in the V3 types but **not wired up yet** (setting them has no effect): `codemirrorExtensions`, `indentWithTabs`, `tabSize`, `lineWrapping`, `lineNumbers`, `minHeight`, `maxHeight`. Do not rely on them.
+Declared in the V3 types but **not wired up yet** (setting them has no effect): `codemirrorExtensions`, `indentWithTabs`, `tabSize`. Do not rely on them.
 
 ## Toolbar button renames
 
@@ -141,7 +141,6 @@ See the [full shortcut map](README.md#keyboard-shortcuts).
 
 - **Preview is sanitized by default.** V3 runs DOMPurify over the preview HTML (including the output of a custom `previewRender`) unless you supply a pass-through `renderingConfig.sanitizerFunction`. V2 did not sanitize unless you configured it.
 - **The editor always autofocuses** on construct. There is no `autofocus` option.
-- **Line wrapping is always on** and cannot be disabled.
 - **No spell checking at all.** V2's `spellChecker` and `nativeSpellcheck` are both gone, and CodeMirror 6 sets `spellcheck="false"` on its content element, so the browser's native checker does not run inside the editor either. There is currently no option to re-enable it.
 - **Single line breaks are no longer `<br>` by default.** V2 forced `breaks: true` unless you set `renderingConfig.singleLineBreaks: false`; V3 uses marked's default. Set `renderingConfig.markedOptions = { breaks: true }` to restore the V2 rendering.
 - **Preview HTML is no longer post-processed.** V2 rewrote anchors to `target="_blank"` and stripped list markers from checkbox items. V3 renders marked's output as-is, then sanitizes it.
