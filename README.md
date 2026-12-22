@@ -50,6 +50,15 @@ Every option is optional except `element`. Names and defaults below match the so
 | `trimInitialValue` | `boolean`             | `true`      | Trim leading/trailing whitespace from the textarea value at construct time.                         |
 | `forceSync`        | `boolean`             | `undefined` | Mirror content to the textarea on every change. Off by default; sync otherwise runs on form submit. |
 
+### Editing area
+
+| Option         | Type      | Default     | Description                                                                                                                                                             |
+| -------------- | --------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lineWrapping` | `boolean` | `true`      | Wrap long lines. Set to `false` to scroll horizontally instead.                                                                                                         |
+| `lineNumbers`  | `boolean` | `false`     | Show line numbers in a gutter.                                                                                                                                          |
+| `minHeight`    | `string`  | `"300px"`   | Minimum height of the editing area as a CSS length. The area grows with its content.                                                                                    |
+| `maxHeight`    | `string`  | `undefined` | Fixed height of the editing area as a CSS length; longer content scrolls. Overrides `minHeight`, also sets the height of the preview, and does not apply in fullscreen. |
+
 ### Toolbar
 
 | Option            | Type                       | Default                                        | Description                                                                                                                                                                                                                                           |
@@ -98,11 +107,10 @@ Naming here matches [plugins-and-extensions.md §4](spec/plugins-and-extensions.
 
 These are accepted by the type but **not consumed yet**. They are documented so the roadmap is visible; setting them today has no effect.
 
-| Option                                                     | Status                                                                                                               |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `codemirrorExtensions`                                     | Intended as the CodeMirror 6 escape hatch, but currently inert: extra extensions are not applied. Do not rely on it. |
-| `indentWithTabs`, `tabSize`, `lineWrapping`, `lineNumbers` | Declared but not read. Line wrapping is always on; there are no line numbers.                                        |
-| `minHeight`, `maxHeight`                                   | Declared but not read. Min height is a fixed `300px` in the stylesheet (retheme via CSS).                            |
+| Option                      | Status                                                                                                               |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `codemirrorExtensions`      | Intended as the CodeMirror 6 escape hatch, but currently inert: extra extensions are not applied. Do not rely on it. |
+| `indentWithTabs`, `tabSize` | Declared but not read.                                                                                               |
 
 Lifecycle callbacks beyond `onToggleFullScreen` are a separate case: they are **not declared at all**. Names such as `onDocumentChange`, `onPreviewToggle` and `onLayoutModeChange` are illustrative of the proposal in [plugins §7.2](spec/plugins-and-extensions.md) and are not part of `InputOptions`, so passing them is a type error rather than a silent no-op. They are targeted at a future 3.x release.
 

@@ -163,10 +163,19 @@
 
         .cm-scroller {
             font: inherit;
+            max-height: var(--easymde-max-height, none);
         }
 
         .cm-content {
-            min-height: 300px;
+            min-height: var(--easymde-min-height, 300px);
+        }
+
+        // Line numbers (the lineNumbers option) follow the theme instead of CodeMirror's
+        // fixed light gutter colours.
+        .cm-gutters {
+            background: var(--easymde-toolbar-bg);
+            color: var(--easymde-statusbar-text);
+            border-color: var(--easymde-border-color);
         }
 
         .cm-placeholder {
@@ -183,6 +192,10 @@
         border-bottom-right-radius: 4px;
         padding: 10px;
         min-height: 300px;
+        // Match the editor's height when maxHeight is set: the editing area plus the 10px
+        // padding and 1px border this pane shares with .cm-editor. Unset, this is `none`.
+        max-height: calc(var(--easymde-max-height) + 22px);
+        overflow-y: auto;
         word-wrap: break-word;
         background: var(--easymde-preview-bg);
         color: var(--easymde-preview-text);
@@ -310,6 +323,15 @@
             // fixed overlay (min-height: 0 stops the 1fr track growing to fit content).
             min-height: 0;
             height: 100%;
+
+            // maxHeight does not apply in fullscreen, as in V2.
+            .cm-scroller {
+                max-height: none;
+            }
+        }
+
+        .easymde-preview {
+            max-height: none;
         }
 
         .easymde-statusbar {

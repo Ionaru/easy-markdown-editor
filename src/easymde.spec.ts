@@ -128,6 +128,89 @@ describe("EasyMDE", () => {
         expect(placeholderEl?.textContent).toBe("Write something…");
     });
 
+    it("wraps lines by default", () => {
+        const editor = createEditor();
+
+        expect(editor.codemirror.contentDOM.classList.contains("cm-lineWrapping")).toBe(true);
+    });
+
+    it("does not wrap lines when lineWrapping is false", () => {
+        const editor = createEditor({ lineWrapping: false });
+
+        expect(editor.codemirror.contentDOM.classList.contains("cm-lineWrapping")).toBe(false);
+    });
+
+    it("shows no line numbers by default", () => {
+        const editor = createEditor();
+
+        expect(editor.container.querySelector(".cm-lineNumbers")).toBeNull();
+    });
+
+    it("shows line numbers when lineNumbers is true", () => {
+        const editor = createEditor({ lineNumbers: true });
+        editor.value = "one\ntwo";
+
+        const numbers = editor.container.querySelectorAll(".cm-lineNumbers .cm-gutterElement");
+        expect([...numbers].map((element) => element.textContent)).toContain("2");
+    });
+
+    it("keeps a 300px minimum height for the editing area by default", () => {
+        const editor = createEditor();
+
+        expect(getComputedStyle(editor.codemirror.contentDOM).minHeight).toBe("300px");
+    });
+
+    it("applies minHeight to the editing area", () => {
+        const editor = createEditor({ minHeight: "100px" });
+
+        expect(getComputedStyle(editor.codemirror.contentDOM).minHeight).toBe("100px");
+        expect(editor.codemirror.scrollDOM.getBoundingClientRect().height).toBe(100);
+    });
+
+    it("maxHeight fixes the height of the editing area and scrolls its content", async () => {
+        const editor = createEditor({ maxHeight: "120px" });
+        const scroller = editor.codemirror.scrollDOM;
+
+        // As in V2, maxHeight is a fixed height, so an empty editor is not 300px tall.
+        expect(scroller.getBoundingClientRect().height).toBe(120);
+
+        editor.value = longDoc(20);
+        await settle(() => scroller.scrollHeight - scroller.clientHeight > 0);
+
+        expect(scroller.getBoundingClientRect().height).toBe(120);
+        expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
+    });
+
+    it("maxHeight overrides minHeight", () => {
+        const editor = createEditor({ minHeight: "50px", maxHeight: "120px" });
+
+        expect(editor.codemirror.scrollDOM.getBoundingClientRect().height).toBe(120);
+    });
+
+    it("keeps the preview at the editor's height when maxHeight is set", async () => {
+        const editor = createEditor({ maxHeight: "120px" });
+        editor.value = longDoc(20);
+        const editorHeight = editor.codemirror.dom.getBoundingClientRect().height;
+
+        editor.toggleSideBySide();
+        await settle(() => false, 3);
+        const preview = getPreview(editor);
+        expect(preview.getBoundingClientRect().height).toBe(editorHeight);
+        expect(editor.codemirror.dom.getBoundingClientRect().height).toBe(editorHeight);
+
+        editor.togglePreview();
+        expect(preview.getBoundingClientRect().height).toBe(editorHeight);
+        expect(preview.scrollHeight).toBeGreaterThan(preview.clientHeight);
+    });
+
+    it("ignores maxHeight in fullscreen", () => {
+        const editor = createEditor({ maxHeight: "120px" });
+
+        editor.toggleFullscreen();
+
+        expect(editor.codemirror.scrollDOM.getBoundingClientRect().height).toBeGreaterThan(120);
+    });
+
     it("unmounts plugins on destroy", () => {
         const editor = new EasyMDE({ element: createTextArea() });
 
