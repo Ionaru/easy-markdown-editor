@@ -1,3 +1,5 @@
+import { Prec } from "@codemirror/state";
+import { EditorView, keymap, runScopeHandlers } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { EasyMDE, type IEasyMDEPlugin } from "./easymde.js";
@@ -126,6 +128,63 @@ describe("EasyMDE", () => {
         const placeholderEl = editor.container.querySelector(".cm-placeholder");
         expect(placeholderEl).not.toBeNull();
         expect(placeholderEl?.textContent).toBe("Write something…");
+    });
+
+    it("applies a keymap passed via codemirrorExtensions", () => {
+        const run = vi.fn(() => true);
+        const editor = createEditor({ codemirrorExtensions: keymap.of([{ key: "Alt-q", run }]) });
+
+        const handled = runScopeHandlers(
+            editor.codemirror,
+            new KeyboardEvent("keydown", {
+                key: "q",
+                altKey: true,
+                bubbles: true,
+                cancelable: true,
+            }),
+            "editor",
+        );
+
+        expect(handled).toBe(true);
+        expect(run).toHaveBeenCalledTimes(1);
+    });
+
+    it("applies an update listener passed via codemirrorExtensions", () => {
+        const docs: string[] = [];
+        const editor = createEditor({
+            codemirrorExtensions: EditorView.updateListener.of((update) => {
+                if (update.docChanged) {
+                    docs.push(update.state.doc.toString());
+                }
+            }),
+        });
+
+        editor.value = "changed";
+
+        expect(docs).toEqual(["changed"]);
+    });
+
+    it("lets a Prec.highest keymap in codemirrorExtensions override a built-in shortcut", () => {
+        const run = vi.fn(() => true);
+        const editor = seedEditor("hello", {
+            codemirrorExtensions: Prec.highest(keymap.of([{ key: "Mod-b", run }])),
+        });
+        editor.codemirror.dispatch({ selection: { anchor: 0, head: editor.value.length } });
+
+        runScopeHandlers(
+            editor.codemirror,
+            new KeyboardEvent("keydown", {
+                key: "b",
+                keyCode: 66,
+                ctrlKey: true,
+                bubbles: true,
+                cancelable: true,
+            }),
+            "editor",
+        );
+
+        expect(run).toHaveBeenCalledTimes(1);
+        expect(editor.value).toBe("hello");
     });
 
     it("unmounts plugins on destroy", () => {

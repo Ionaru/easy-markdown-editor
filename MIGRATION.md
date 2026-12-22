@@ -67,7 +67,7 @@ V3 has **no default export** and no CommonJS build: `require("easymde")` and `im
 | `EasyMDE.toggleBold(editor)` statics                            | removed                                                                  |
 | all `uploadImage*` methods                                      | removed (image upload is out of scope for V3)                            |
 
-`editor.codemirror` still exists, but it is now a CodeMirror 6 `EditorView`, not a CM5 instance. Code that used the CM5 event API (`editor.codemirror.on("change", …)`) must be rewritten against CodeMirror 6. Note that the published bundle inlines its own CodeMirror instance, so an update listener built from separately installed `@codemirror/view` / `@codemirror/state` packages is silently ignored; see the [Plugin API](README.md#plugin-api) notes for the pattern that works today.
+`editor.codemirror` still exists, but it is now a CodeMirror 6 `EditorView`, not a CM5 instance. Code that used the CM5 event API (`editor.codemirror.on("change", …)`) must be rewritten against CodeMirror 6. Note that the published bundle inlines its own CodeMirror instance, so an update listener built from separately installed `@codemirror/view` / `@codemirror/state` packages is a different instance and is not recognised. Import `EditorView`, `EditorState`, `keymap`, `Prec`, `StateEffect` and `Compartment` from `easymde` instead; see the [Plugin API](README.md#plugin-api) notes.
 
 `isPreviewActive()`, `isSideBySideActive()`, and `isFullscreenActive()` are unchanged.
 
@@ -83,7 +83,7 @@ Notes:
 - **`insertTexts`** changed in three ways: the `uploadedImage` entry is gone (no image upload); `table` and `horizontalRule` are now single strings holding the whole template rather than `[prefix, suffix]` pairs (`link` and `image` are still pairs); and the `#url#` placeholder is gone, because V3 splices the prompted URL in before the first `)` of the suffix. Write `["[", "](https://)"]`, not `["[", "](#url#)"]`.
 - **`previewRender`** must return a string. V2's "return `null` to keep the default HTML" is gone.
 - **`theme`** changed meaning: in V2 it was a CodeMirror theme name; in V3 it is a hook that sets `data-easymde-theme` for your own CSS variables (see [Theming](README.md#theming)).
-- **New in V3:** `orderedListDelimiter` (`"."` or `")"`), `trimInitialValue` and `toolbarGuideUrl`.
+- **New in V3:** `orderedListDelimiter` (`"."` or `")"`), `trimInitialValue`, `toolbarGuideUrl` and `codemirrorExtensions` (extra CodeMirror 6 extensions, see the [Plugin API](README.md#plugin-api) notes).
 
 ## Removed options
 
@@ -98,7 +98,7 @@ No equivalent in V3:
 - **Font Awesome:** `autoDownloadFontAwesome`.
 - **Shortcuts:** `shortcuts` (keybinding overrides are not supported yet; see [Keyboard shortcut differences](#keyboard-shortcut-differences)).
 
-Declared in the V3 types but **not wired up yet** (setting them has no effect): `codemirrorExtensions`, `indentWithTabs`, `tabSize`, `lineWrapping`, `lineNumbers`, `minHeight`, `maxHeight`. Do not rely on them.
+Declared in the V3 types but **not wired up yet** (setting them has no effect): `indentWithTabs`, `tabSize`, `lineWrapping`, `lineNumbers`, `minHeight`, `maxHeight`. Do not rely on them.
 
 ## Toolbar button renames
 

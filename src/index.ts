@@ -5,6 +5,11 @@ import { registerIcons } from "./register-icons.js";
 import { buttonRegistry, DEFERRED_BUTTON } from "./toolbar/button-registry.js";
 import { defaultToolbar, isLayeredIcon } from "./toolbar/default-toolbar.js";
 
+// The bundle inlines its own copy of CodeMirror. Extensions for `codemirrorExtensions`
+// must be built from this copy, so the pieces consumers need are re-exported here.
+export { Compartment, EditorState, Prec, StateEffect } from "@codemirror/state";
+export type { Extension } from "@codemirror/state";
+export { EditorView, keymap } from "@codemirror/view";
 export { EasyMDE } from "./easymde.js";
 export type { IEasyMDEPlugin, IEasyMDEPluginClass } from "./easymde.js";
 export type { InputOptions, Options, ToolbarButton, ToolbarConfig } from "./options.js";
