@@ -34,7 +34,7 @@ export type ToolbarButton =
     | "fullscreen"
     | "guide";
 
-interface BlockStyleOptions {
+interface InlineStyleOptions {
     bold?: string;
     code?: string;
     strikethrough?: string;
@@ -60,7 +60,7 @@ interface RenderingOptions {
 
 export type ToolbarConfig = boolean | readonly ("|" | ToolbarButton | IToolbarButtonOptions)[];
 
-export const DEFAULT_BLOCK_STYLES: Required<BlockStyleOptions> = {
+export const DEFAULT_INLINE_STYLES: Required<InlineStyleOptions> = {
     bold: "**",
     italic: "*",
     strikethrough: "~~",
@@ -73,7 +73,7 @@ export interface InputOptions {
     hideIcons?: readonly ToolbarButton[];
     showIcons?: readonly ToolbarButton[];
     statusbar?: boolean;
-    blockStyles?: BlockStyleOptions;
+    inlineStyles?: InlineStyleOptions;
     unorderedListStyle?: "*" | "-" | "+";
     orderedListDelimiter?: "." | ")";
     indentWithTabs?: boolean;
@@ -102,7 +102,7 @@ export type Options = Omit<
     InputOptions,
     | "toolbar"
     | "statusbar"
-    | "blockStyles"
+    | "inlineStyles"
     | "trimInitialValue"
     | "unorderedListStyle"
     | "orderedListDelimiter"
@@ -115,7 +115,7 @@ export type Options = Omit<
 > & {
     toolbar: ToolbarConfig;
     statusbar: boolean;
-    blockStyles: Required<BlockStyleOptions>;
+    inlineStyles: Required<InlineStyleOptions>;
     trimInitialValue: boolean;
     unorderedListStyle: "*" | "-" | "+";
     orderedListDelimiter: "." | ")";
@@ -142,11 +142,11 @@ export const resolveOptions = (input: InputOptions): Options => ({
         image: input.promptTexts?.image ?? "URL of the image:",
         link: input.promptTexts?.link ?? "URL for the link:",
     },
-    blockStyles: {
-        bold: input.blockStyles?.bold ?? DEFAULT_BLOCK_STYLES.bold,
-        italic: input.blockStyles?.italic ?? DEFAULT_BLOCK_STYLES.italic,
-        strikethrough: input.blockStyles?.strikethrough ?? DEFAULT_BLOCK_STYLES.strikethrough,
-        code: input.blockStyles?.code ?? DEFAULT_BLOCK_STYLES.code,
+    inlineStyles: {
+        bold: input.inlineStyles?.bold ?? DEFAULT_INLINE_STYLES.bold,
+        italic: input.inlineStyles?.italic ?? DEFAULT_INLINE_STYLES.italic,
+        strikethrough: input.inlineStyles?.strikethrough ?? DEFAULT_INLINE_STYLES.strikethrough,
+        code: input.inlineStyles?.code ?? DEFAULT_INLINE_STYLES.code,
     },
     insertTexts: {
         horizontalRule: input.insertTexts?.horizontalRule ?? "\n\n---\n\n",
