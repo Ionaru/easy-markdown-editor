@@ -214,7 +214,7 @@ function createToolbarButton(options, enableActions, enableTooltips, shortcuts, 
         el.title = createTooltip(options.title, options.action, shortcuts);
 
         if (isMac) {
-            el.title = el.title.replace('Ctrl', '⌘');
+            el.title = el.title.replace('Cmd', '⌘');
             el.title = el.title.replace('Alt', '⌥');
         }
     }
