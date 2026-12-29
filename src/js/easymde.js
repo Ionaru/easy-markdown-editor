@@ -150,6 +150,25 @@ function fixShortcut(name) {
 }
 
 /**
+ * Move to a visual line edge using the editor's current wrapping and direction.
+ */
+function wrappedLineMotion(home) {
+    function move(cm) {
+        if (!cm.getOption('lineWrapping')) return CodeMirror.Pass;
+
+        if (cm.getOption('direction') === 'rtl') {
+            cm.execCommand(home ? 'goLineRight' : 'goLineLeft');
+        } else {
+            cm.execCommand(home ? 'goLineLeftSmart' : 'goLineRight');
+        }
+    }
+
+    // CodeMirror extends the selection for Shift only on motion bindings.
+    move.motion = true;
+    return move;
+}
+
+/**
  * Create dropdown block
  */
 function createToolbarDropdown(options, enableTooltips, shortcuts, parent) {
@@ -2111,7 +2130,11 @@ EasyMDE.prototype.render = function (el) {
     var options = this.options;
 
     var self = this;
-    var keyMaps = {};
+    // Install defaults first so explicit shortcuts can override them.
+    var keyMaps = {
+        Home: wrappedLineMotion(true),
+        End: wrappedLineMotion(false),
+    };
 
     for (var key in options.shortcuts) {
         // null stands for "do not bind this command"

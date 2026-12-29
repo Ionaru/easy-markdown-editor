@@ -142,7 +142,7 @@ easyMDE.value('New input for **EasyMDE**');
   - link
   - table
 - **lineNumbers**: If set to `true`, enables line numbers in the editor.
-- **lineWrapping**: If set to `false`, disable line wrapping. Defaults to `true`.
+- **lineWrapping**: If set to `false`, disable line wrapping. Defaults to `true`. When wrapping is enabled, Home and End move within the current visual line. Hold Shift to extend the selection to that edge.
 - **minHeight**: Sets the minimum height for the composition area, before it starts auto-growing. Should be a string containing a valid CSS value like `"500px"`. Defaults to `"300px"`.
 - **maxHeight**: Sets fixed height for the composition area. `minHeight` option will be ignored. Should be a string containing a valid CSS value like `"500px"`. Defaults to `undefined`.
 - **onToggleFullScreen**: A function that gets called when the editor's full screen mode is toggled. The function will be passed a boolean as parameter, `true` when the editor is currently going into full screen mode, or `false`.
