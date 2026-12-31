@@ -230,5 +230,71 @@ describe("editor integration", () => {
                 expect(pressed("strikethrough")).toBe(strikethrough);
             },
         );
+
+        it("reads italic as pressed inside bold and removes only the italic pair", async () => {
+            expect.assertions(6);
+            const editor = mountEditor("**a *x* b**", document.body, { toolbar });
+
+            editor.codemirror.dispatch({ selection: { anchor: 6 } });
+            await settle(
+                () =>
+                    pressed("italic") === "true" &&
+                    pressed("bold") === "true" &&
+                    pressed("strikethrough") === "false",
+            );
+
+            expect(pressed("italic")).toBe("true");
+            expect(pressed("bold")).toBe("true");
+            expect(pressed("strikethrough")).toBe("false");
+
+            query<HTMLButtonElement>(document.body, ".easymde-toolbar button.italic").click();
+            await settle(
+                () =>
+                    editor.value === "**a x b**" &&
+                    pressed("italic") === "false" &&
+                    pressed("bold") === "true",
+            );
+
+            expect(editor.value).toBe("**a x b**");
+            expect(pressed("italic")).toBe("false");
+            expect(pressed("bold")).toBe("true");
+        });
+
+        it("reads italic as pressed in the mirrored empty pair and toggles it off", async () => {
+            expect.assertions(10);
+            const editor = mountEditor("", document.body, { toolbar });
+
+            for (const name of ["bold", "strikethrough", "italic"]) {
+                query<HTMLButtonElement>(document.body, `.easymde-toolbar button.${name}`).click();
+                await settle(() => pressed(name) === "true");
+            }
+            await settle(
+                () =>
+                    pressed("bold") === "true" &&
+                    pressed("italic") === "true" &&
+                    pressed("strikethrough") === "true",
+            );
+
+            expect(editor.value).toBe("**~~**~~**");
+            expect(editor.codemirror.state.selection.main.from).toBe(5);
+            expect(pressed("bold")).toBe("true");
+            expect(pressed("italic")).toBe("true");
+            expect(pressed("strikethrough")).toBe("true");
+
+            query<HTMLButtonElement>(document.body, ".easymde-toolbar button.italic").click();
+            await settle(
+                () =>
+                    editor.value === "**~~~~**" &&
+                    pressed("italic") === "false" &&
+                    pressed("bold") === "true" &&
+                    pressed("strikethrough") === "true",
+            );
+
+            expect(editor.value).toBe("**~~~~**");
+            expect(editor.codemirror.state.selection.main.from).toBe(4);
+            expect(pressed("italic")).toBe("false");
+            expect(pressed("bold")).toBe("true");
+            expect(pressed("strikethrough")).toBe("true");
+        });
     });
 });

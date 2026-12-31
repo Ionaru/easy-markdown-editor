@@ -2,14 +2,14 @@ import { ViewUpdate } from "@codemirror/view";
 import { faCode } from "@fortawesome/free-solid-svg-icons";
 
 import type { EasyMDE } from "../../easymde.js";
-import { checkBlock, toggleBlock } from "../../utils/toggle-block.js";
+import { findInlineStyle, toggleInlineStyle } from "../../utils/toggle-inline-style.js";
 import type { IToolbarButtonOptions } from "../default-toolbar.js";
 
 export const toggleInlineCode = (editor: EasyMDE) =>
-    toggleBlock(editor.codemirror, editor.options.blockStyles.code);
+    toggleInlineStyle(editor.codemirror, editor.options.inlineStyles.code);
 
 export const checkInlineCode = (editor: EasyMDE, _update: ViewUpdate) =>
-    Boolean(checkBlock(editor.codemirror, editor.options.blockStyles.code));
+    Boolean(findInlineStyle(editor.codemirror, editor.options.inlineStyles.code));
 
 export const toggleCodeButton: IToolbarButtonOptions = {
     action: toggleInlineCode,

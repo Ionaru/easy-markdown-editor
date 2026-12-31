@@ -9,7 +9,7 @@ const baseOptions = (overrides: Partial<Options> = {}): Options =>
         element: document.createElement("textarea"),
         toolbar: false,
         statusbar: false,
-        blockStyles: { bold: "**", italic: "*", strikethrough: "~~", code: "`" },
+        inlineStyles: { bold: "**", italic: "*", strikethrough: "~~", code: "`" },
         ...overrides,
     }) as Options;
 

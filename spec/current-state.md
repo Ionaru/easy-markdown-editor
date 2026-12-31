@@ -25,9 +25,9 @@ src/
   status-bar/
     status-bar.ts           — lines / words / chars / cursor pos display
   utils/
-    toggle-block.ts         — inline marker toggle utility (tested)
+    toggle-inline-style.ts  — inline marker toggle utility (tested)
     count-words.ts          — simple space-split word counter
-    toggle-block.spec.ts    — 50+ vitest unit tests
+    toggle-inline-style.spec.ts — 50+ vitest unit tests
 ```
 
 ## What works
@@ -42,7 +42,7 @@ src/
 | Strikethrough button                              | Toggle (no active state)                                                |
 | Code button                                       | Toggle inline back-tick (no active state)                               |
 | Status bar                                        | Lines, words, characters, cursor position; updates live                 |
-| `toggleBlock` utility                             | Robust inline marker toggle tested across all selection/position combos |
+| `toggleInlineStyle` utility                       | Robust inline marker toggle tested across all selection/position combos |
 | `construct()` / `destruct()`                      | Mount/unmount cycle; value written back on destruct                     |
 | `AlreadyConstructedError` / `NotConstructedError` | Thrown correctly                                                        |
 | Build pipeline                                    | Vite+ → ESM chunk split, d.ts, sourcemaps, inline all CM/lezer/FA deps  |
@@ -64,7 +64,7 @@ These toolbar buttons exist in `defaultToolbar` with no `action` set:
 - `<easy-markdown-editor>` custom element renders `"Hello World!"` (src/index.ts:9)
 - `marked` is imported and pre-warmed with one call but never used to render anything
 - Dark mode block in `styles.scss` is fully commented out
-- The `Options` type resolves only 3 fields (`statusbar`, `toolbar`, `blockStyles`) — the remaining ~40 fields in `InputOptions` are decorative
+- The `Options` type resolves only 3 fields (`statusbar`, `toolbar`, `inlineStyles`) — the remaining ~40 fields in `InputOptions` are decorative
 
 ## Known bugs
 
