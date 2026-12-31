@@ -21,6 +21,7 @@ import {
     type SyntaxNode,
     quoteBase,
     quotePrefix,
+    textPairs,
     type Tree,
 } from "./markdown-inline.js";
 
@@ -163,6 +164,12 @@ const inlineContent = (state: EditorState, node: SyntaxNode): Span | null => {
  */
 export const lineContentStart = (state: EditorState, block: Span, line: Line): number =>
     line.from <= block.from ? block.from : linePrefixEnd(state, line);
+
+/** The content of a block on the lines a span lies on. */
+export const linesContent = (state: EditorState, block: Span, span: Span): Span => ({
+    from: lineContentStart(state, block, state.doc.lineAt(span.from)),
+    to: Math.min(block.to, state.doc.lineAt(span.to).to),
+});
 
 /** Where a line's text starts after its quote markers and indentation (`quotePrefix`). */
 export const linePrefixEnd = (state: EditorState, line: Line): number =>
@@ -387,10 +394,9 @@ export const eachPart = (
                 plain ||= state.sliceDoc(from, Math.min(range.to, node.to)).trim() !== "";
                 return true;
             }
-            const part = trimPart(state, {
+            const part = trimPart(state, block, {
                 from: Math.max(range.from, block.from),
                 to: Math.min(range.to, block.to),
-                block,
             });
             if (!part) return true;
             found = true;
@@ -412,9 +418,7 @@ export const eachPart = (
 };
 
 /** A part without whitespace or continuation-line prefixes at its edges; null when nothing is left. */
-export const trimPart = (state: EditorState, part: Part): Part | null => {
-    const { block } = part;
-    if (!block) return null;
+const trimPart = (state: EditorState, block: Span, part: Span): Part | null => {
     let { from, to } = part;
     while (from < to && (isSpace(charAt(state, from)) || inPrefix(state, block, from))) from++;
     while (to > from && (isSpace(charAt(state, to - 1)) || inPrefix(state, block, to - 1))) to--;
@@ -450,7 +454,7 @@ const cursorPart = (
             plain = node;
             return false;
         }
-        const from = Math.max(block.from, lineContentStart(state, block, line));
+        const from = lineContentStart(state, block, line);
         const to = Math.min(block.to, line.to);
         if (from <= to) segments.push({ from, to, block, content: block });
         else if (block.to < line.from) underline ??= block;
@@ -546,8 +550,10 @@ const cellPart = (state: EditorState, row: SyntaxNode, position: number): Part =
     // cell), or, in one that doesn't, the cells before it fill the header's columns (`a | b |`
     // has two, as Lezer counts; ` x | ` under a header of two has an empty second one).
     const leading = pipes[0]?.from === edges[0];
-    const header = row.parent?.getChild("TableHeader");
-    const columns = header ? rowCells(state.sliceDoc(header.from, header.to)) : 0;
+    // The table's first child: `getChild` would walk every row.
+    const header = row.parent?.firstChild;
+    const columns =
+        header?.name === "TableHeader" ? rowCells(state.sliceDoc(header.from, header.to)) : 0;
     const spans: Span[] = [];
     for (let index = 0; index + 1 < edges.length; index += 2) {
         const from = edges[index] ?? line.from;
@@ -603,7 +609,7 @@ const isPairLine = (
     line: Line,
     cursor: number,
     characters: string,
-    code: number | null = null,
+    code: number | null,
 ) => {
     const text = line.text;
     const at = cursor - line.from;
@@ -640,6 +646,9 @@ const REGION_AHEAD = 3000;
 
 /** Lines a region parse looks ahead for the end of the block around a range. */
 const REGION_LINES = 1000;
+
+/** How long a toggle waits for the parser, in milliseconds. */
+const PARSE_WAIT = 20;
 
 /** At most this many region parses are kept for a document. */
 const KEPT_REGIONS = 8;
@@ -748,15 +757,15 @@ const readEnd = (state: EditorState, position: number): number => {
 
 /**
  * The editor's tree when its parse got past the range (`readEnd`). Otherwise (a large document
- * that is still being parsed) waits up to `wait` milliseconds for the parser, then parses a region
- * around each range (`regionTree`). The parses are kept for the document, so every cursor of a
- * toggle and every reading until the next change share them.
+ * that is still being parsed) waits for the parser up to `PARSE_WAIT`, then parses a region around
+ * the range (`regionTree`). The parse is kept for the document, so every reading until the next
+ * change shares it.
  */
-export const treeFor = (state: EditorState, range: Span, wait: number): Tree => {
+export const treeFor = (state: EditorState, range: Span): Tree => {
     const end = readEnd(state, range.to);
     const tree = latestTree(state);
     if (parsedLength(tree) >= end) return tree;
-    if (ensureSyntaxTree(state, end, wait)) {
+    if (ensureSyntaxTree(state, end, PARSE_WAIT)) {
         const done = latestTree(state);
         if (parsedLength(done) >= end) return done;
     }
@@ -841,14 +850,14 @@ const covers = (old: Region, region: Region): boolean =>
 /** A parse of a region, kept for the document. */
 const parseRegion = (state: EditorState, parsed: Parsed[], region: Region): Parsed => {
     const edits = [...region.carried, ...region.leads];
-    const texts = region.ranges.map((range) => editedSlice(state, range, edits));
     // Lezer's own parser, without the editor language's nested parses of HTML tags, as the
-    // parse checks use. Skipped text is left out of the parse, its nodes keep their positions.
-    const parser = markdownLanguage.parser;
-    const tree =
-        region.ranges.length === 1
-            ? parser.parse(texts[0] ?? "")
-            : parser.parse(gappedInput(region, texts), [], relative(region.ranges, region.from));
+    // parse checks use. The parser skips the padding between the ranges, so nodes keep their
+    // positions.
+    let text = "";
+    for (const range of region.ranges) {
+        text = text.padEnd(range.from - region.from) + editedSlice(state, range, edits);
+    }
+    const tree = markdownLanguage.parser.parse(text, [], relative(region.ranges, region.from));
     const result = { ...region, tree };
     parsed.push(result);
     if (parsed.length > KEPT_REGIONS) parsed.shift();
@@ -866,34 +875,6 @@ const editedSlice = (state: EditorState, span: Span, edits: Carried[]): string =
 
 const relative = (spans: Span[], offset: number): Span[] =>
     spans.map((span) => ({ from: span.from - offset, to: span.to - offset }));
-
-/**
- * A region's text as the parser's input, positions counted from the region's start, for a parse
- * that skips the text between its ranges: the parser never reads that. A chunk runs on past its
- * range by a character, so the parser joins a line that a skip cuts to the next range.
- */
-const gappedInput = (region: Region, texts: string[]) => {
-    const ranges = relative(region.ranges, region.from);
-    const chunk = (from: number): string => {
-        for (const [index, range] of ranges.entries()) {
-            if (from >= range.to) continue;
-            if (from < range.from) return " ";
-            const more = index + 1 < ranges.length ? " " : "";
-            return (texts[index] ?? "").slice(from - range.from) + more;
-        }
-        return "";
-    };
-    const read = (from: number, to: number): string => {
-        let text = "";
-        while (from + text.length < to) {
-            const next = chunk(from + text.length);
-            if (!next) break;
-            text += next.slice(0, to - from - text.length);
-        }
-        return text;
-    };
-    return { length: region.to - region.from, lineChunks: false, chunk, read };
-};
 
 /**
  * The region a parse takes around a range past the partial tree. It starts where the tree shows
@@ -1226,13 +1207,23 @@ export const isWindowStart = (state: EditorState, position: number): boolean => 
  * Whether a position's block is read from inside its line: the region parse that reads it starts
  * there (a long line's window, `lineWindow`), and never sees the line's text before it.
  */
-export const readFromInsideLine = (state: EditorState, position: number): boolean => {
+const readFromInsideLine = (state: EditorState, position: number): boolean => {
     const line = state.doc.lineAt(position);
     const ranges = usedRegion(state)?.ranges ?? [];
     return ranges.some(
         (range) => line.from < range.from && range.from <= position && position <= range.to,
     );
 };
+
+/** Pairs of marker text in a block around a span (`textPairs`). */
+export const blockTextPairs = (
+    state: EditorState,
+    tree: Tree,
+    block: Span,
+    around: Span,
+    characters: string,
+): [number, number][] =>
+    textPairs(state, tree, block, around, characters, readFromInsideLine(state, block.from));
 
 /** The region parse of the last tree `regionTree` built for the document. */
 const usedRegion = (state: EditorState): Parsed | null => regions.get(state.doc)?.used ?? null;

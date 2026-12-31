@@ -11,6 +11,7 @@ import { EditorView } from "@codemirror/view";
 
 import {
     blockText,
+    blockTextPairs,
     CONTAINER_MARKS,
     contentAround,
     eachPart,
@@ -23,7 +24,6 @@ import {
     lineContentStart,
     parseStart,
     type Part,
-    readFromInsideLine,
     readingTreeFor,
     treeFor,
 } from "./markdown-blocks.js";
@@ -35,6 +35,7 @@ import {
     charAt,
     charBefore,
     type Edit,
+    escapeAt,
     hasWordCharacter,
     isMarkdownMarker,
     isMarkerCharacter,
@@ -42,19 +43,19 @@ import {
     isMarkNode,
     isMirrored,
     isSpace,
+    isStyleMark,
     LITERAL_NODES,
+    markPair,
     nestableContent,
     NODE_STYLES,
     type Pair,
     parsedVariant,
     sliceEdited,
     type Span,
-    STYLE_NODES,
     styleOf,
     stylePair,
     type SyntaxNode,
     TEXT_PAIR_REACH,
-    textPairs,
     type Tree,
 } from "./markdown-inline.js";
 import {
@@ -78,11 +79,10 @@ export interface InlineStyleMatch {
     content: string;
 }
 
-/** What toggling does to one part: remove the pair it sits in, keep it, or add one; or nothing. */
+/** A part of the selection, with the pair it sits in, or the new one it gets, if any. */
 interface Step {
     part: Part;
-    remove: Pair | null;
-    keep: Pair | null;
+    pair: Pair | null;
     add: Wrap | null;
 }
 
@@ -134,7 +134,8 @@ const isBarePart = (
     characters: string,
 ): boolean => {
     const { block } = part;
-    if (!block || (block.from <= range.from && range.to <= block.to)) return false;
+    if (!block || range.from === range.to) return false;
+    if (block.from <= range.from && range.to <= block.to) return false;
     if (range.to - range.from > BARE_READ || block.to - block.from > BARE_READ) return false;
     return newPair(state, tree, part, characters, true) === null;
 };
@@ -171,9 +172,9 @@ const madeStart = (state: EditorState, characters: string): Span | null => {
 export const toggleInlineStyle = (editor: EditorView, characters: string) => {
     const { state } = editor;
     const range = state.selection.main;
-    const steps = planSteps(state, range, characters);
-    const changes = state.changes(steps.edits);
-    const toggled = toggledRange(range, steps.steps, changes);
+    const { steps, adding, edits } = planSteps(state, range, characters);
+    const changes = state.changes(edits);
+    const toggled = toggledRange(range, steps, adding, changes);
     // Its own undo step, never joined with typing or another command just before it.
     editor.dispatch({
         changes,
@@ -183,10 +184,10 @@ export const toggleInlineStyle = (editor: EditorView, characters: string) => {
     const { doc, selection } = editor.state;
     // Where every part that can take a pair ends up in one, some of them new ones, a point in the
     // first one's content: past the new opener (and an escape put in with it), or the kept one.
-    const first = steps.steps.find((step) => step.add || step.keep);
-    if (first && steps.steps.some((step) => step.add)) {
-        const at = first.keep
-            ? changes.mapPos(first.keep.open.to, -1)
+    const first = adding ? steps.find((step) => step.add || step.pair) : undefined;
+    if (first) {
+        const at = first.pair
+            ? changes.mapPos(first.pair.open.to, -1)
             : changes.mapPos(first.add?.from ?? first.part.from, 1);
         made.set(doc, { selection, characters, at });
     } else {
@@ -206,28 +207,25 @@ const planSteps = (
     state: EditorState,
     range: Span,
     characters: string,
-): { steps: Step[]; edits: Edit[] } => {
-    const tree = treeFor(state, range, 20);
-    const read: { part: Part; pair: Pair | null }[] = [];
+): { steps: Step[]; adding: boolean; edits: Edit[] } => {
+    const tree = treeFor(state, range);
+    const steps: Step[] = [];
     eachPart(state, tree, range, characters, (part) => {
-        read.push({ part, pair: findPair(state, tree, part, characters) });
+        steps.push({ part, pair: findPair(state, tree, part, characters), add: null });
         return true;
     });
-    const several = read.length > 1;
-    const adds = read.map(({ part, pair }) =>
-        pair ? null : newPair(state, tree, part, characters, several),
-    );
-    const adding = adds.some((add) => add !== null);
-    const steps = read.map(({ part, pair }, index) => ({
-        part,
-        remove: adding ? null : pair,
-        keep: adding ? pair : null,
-        add: adds[index] ?? null,
-    }));
+    const several = steps.length > 1;
+    for (const step of steps) {
+        if (!step.pair) step.add = newPair(state, tree, step.part, characters, several);
+    }
+    const adding = steps.some((step) => step.add);
     const edits = adding
-        ? adds.flatMap((add) => (add ? wrapEdits(add) : []))
+        ? steps.flatMap(({ add }) => (add ? wrapEdits(add) : []))
         : removalEdits(state, tree, steps, characters);
-    return { steps, edits };
+    // Removals first, then insertions, each in order of position: CodeMirror composes the changes
+    // of the whole document again for every edit that starts before the one ahead of it.
+    edits.sort((a, b) => Number(a.insert !== "") - Number(b.insert !== "") || a.from - b.from);
+    return { steps, adding, edits };
 };
 
 /**
@@ -271,7 +269,7 @@ const wrapOf = (
     cached(state, tree, `wrap ${characters} ${block.from} ${target.from}-${target.to}`, () => {
         const plain = planWrap(state, tree, block, target, characters);
         const holds =
-            (plain.from === plain.to || wrapRenders(state, block, plain, characters)) &&
+            (plain.from === plain.to || wrapRenders(state, tree, block, plain, characters)) &&
             keepsStrays(state, tree, block, plain, characters);
         return holds ? plain : wrapTarget(state, tree, block, target, characters);
     });
@@ -290,7 +288,7 @@ const pairTarget = (
     block: Span,
     characters: string,
 ): Span => {
-    const target = findTarget(state, tree, part);
+    const target = findTarget(state, tree, block, part);
     if (target.from < target.to) return target;
     const { marker } = wrapOf(state, tree, block, target, characters);
     if (!opensFence(state, block, target.from, marker)) {
@@ -310,7 +308,7 @@ const wrapEdits = (wrap: Wrap): Edit[] => {
         // The markers first: an escape at the same place goes after them.
         { from: wrap.from, to: wrap.from, insert: wrap.marker + space },
         { from: wrap.to, to: wrap.to, insert: space + wrap.marker },
-        ...wrap.escapes.map((at) => ({ from: at, to: at, insert: "\\" })),
+        ...wrap.escapes.map(escapeAt),
     ];
 };
 
@@ -324,10 +322,10 @@ const removalEdits = (
     const edits: Edit[] = [];
     // The markers removed from pairs with text, by block.
     const removed: { mark: Span; block: Span }[] = [];
-    for (const { part, remove } of steps) {
-        if (!remove) continue;
+    for (const { part, pair: own } of steps) {
+        if (!own) continue;
         const { block } = part;
-        for (const pair of [remove, ...redundantPairs(state, tree, block, remove)]) {
+        for (const pair of [own, ...redundantPairs(state, tree, block, own)]) {
             const marks = removalSpans(state, pair);
             edits.push(...marks.map((mark) => ({ ...mark, insert: "" })));
             if (block && !emptyLayers(state.sliceDoc(pair.open.to, pair.close.from), characters)) {
@@ -340,7 +338,7 @@ const removalEdits = (
     return [
         ...edits,
         ...indents.map((span) => ({ ...span, insert: "" })),
-        ...escapes.map((at) => ({ from: at, to: at, insert: "\\" })),
+        ...escapes.map(escapeAt),
     ];
 };
 
@@ -513,9 +511,9 @@ const readsOutside = (state: EditorState, tree: Tree, at: number, marker: string
 };
 
 /**
- * Whether an empty pair ends up inside a code span of its paragraph (the lines around it up to a
- * blank line), where it never reads: on a blank line it joins the paragraphs around it
- * into one (`` `\n**\n` ``).
+ * Whether an empty pair of configured marker text that splits a run of backticks ends up inside a
+ * code span of its paragraph (the lines around it up to a blank line), where it never reads
+ * (`` `==|==` ``).
  */
 const joinsCode = (state: EditorState, at: number, marker: string): boolean => {
     const line = state.doc.lineAt(at);
@@ -618,7 +616,6 @@ const blockEscapes = (
         }
         return out;
     };
-    const escape = (from: number): Edit => ({ from, to: from, insert: "\\" });
     // The last few parses: lines near each other read the same text.
     const parses = new Map<string, Tree>();
     const parse = (text: string): Tree => {
@@ -638,7 +635,7 @@ const blockEscapes = (
             own.some((edit) => !edit.insert && edit.from <= at && at < edit.to);
         const inserted = (at: number) => own.some((edit) => edit.insert && edit.from === at);
         // The first character the edits leave on the line's text, where nothing new comes first.
-        let at = line.from <= block.from ? block.from : lineContentStart(state, block, line);
+        let at = lineContentStart(state, block, line);
         const spaces: Span[] = [];
         for (; at < end && !inserted(at); at++) {
             if (gone(at)) continue;
@@ -665,7 +662,7 @@ const blockEscapes = (
         let since = found.length;
         while (since > 0 && (found[since - 1] ?? 0) >= start) since--;
         const carried = begin?.carried ?? [];
-        const changes = [...carried, ...near(start, last), ...found.slice(since).map(escape)];
+        const changes = [...carried, ...near(start, last), ...found.slice(since).map(escapeAt)];
         const readWith = (all: Edit[]) => {
             const text = sliceEdited(state, start, last, all);
             const offset = sliceEdited(state, start, at, all).length;
@@ -691,8 +688,8 @@ const blockEscapes = (
         const char = charAt(state, first);
         let next = first + 1;
         while (next < end && !gone(next) && charAt(state, next) === char) run.push(next++);
-        const one = read([escape(first)]);
-        const all = run.length > 1 ? read(run.map(escape)) : one;
+        const one = read([escapeAt(first)]);
+        const all = run.length > 1 ? read(run.map(escapeAt)) : one;
         const keeps = (result: typeof one) => result.blocks === before;
         const same = () => otherStyles(one.text, undefined) === otherStyles(all.text, undefined);
         if (keeps(one) && (all === one || !keeps(all) || same())) found.push(first);
@@ -758,16 +755,11 @@ const redundantPairs = (state: EditorState, tree: Tree, block: Span | null, pair
         // A span whose content is the marker itself (`_~_` around a configured `~` closer) lies
         // on both sides of it, not inside the pair.
         if (outer.from === inner.from) continue;
-        const open = inner.firstChild;
-        const close = inner.lastChild;
-        if (!open || !close || open.from === close.from) continue;
-        const twin = found.find((other) => other.open.from === open.from);
+        const own = markPair(inner);
+        if (!own) continue;
+        const twin = found.find((other) => other.open.from === own.open.from);
         if (twin) bothSides.push(twin);
-        else
-            found.push({
-                open: { from: open.from, to: open.to },
-                close: { from: close.from, to: close.to },
-            });
+        else found.push(own);
     }
     if (found.length === bothSides.length || !block) return found;
     // Only when they would re-pair: the other styles read the same without them going.
@@ -799,12 +791,17 @@ const otherStyles = (text: string, except: string | undefined): string => {
  * The range a toggled selection becomes: from its first part's result to its last's, in the
  * selection's direction.
  */
-const toggledRange = (range: SelectionRange, steps: Step[], changes: ChangeSet): SelectionRange => {
+const toggledRange = (
+    range: SelectionRange,
+    steps: Step[],
+    adding: boolean,
+    changes: ChangeSet,
+): SelectionRange => {
     const first = steps[0];
     const last = steps.at(-1);
     // Toggling off keeps a cursor where it was and a selection over the same text, and so
     // does a toggle that changes nothing.
-    if (!first || !last || steps.every((step) => !step.add && !step.keep)) {
+    if (!first || !last || !adding) {
         return range.empty
             ? EditorSelection.cursor(changes.mapPos(range.head, -1))
             : EditorSelection.range(
@@ -820,9 +817,9 @@ const toggledRange = (range: SelectionRange, steps: Step[], changes: ChangeSet):
 };
 
 /** Where a part of a selection that gains a pair or keeps one ends up. */
-const stepResult = ({ part, keep, add }: Step, changes: ChangeSet): Span => {
-    if (keep) {
-        return { from: changes.mapPos(keep.open.from, -1), to: changes.mapPos(keep.close.to, 1) };
+const stepResult = ({ part, pair, add }: Step, changes: ChangeSet): Span => {
+    if (pair) {
+        return { from: changes.mapPos(pair.open.from, -1), to: changes.mapPos(pair.close.to, 1) };
     }
     if (!add) return { from: changes.mapPos(part.from), to: changes.mapPos(part.to) };
     const from = changes.mapPos(add.from, -1);
@@ -1070,8 +1067,7 @@ const findTextPair = (
         ? { from: Math.min(part.block.from, part.from), to: Math.max(part.block.to, part.to) }
         : state.doc.lineAt(part.from);
     const length = characters.length;
-    const opened = !!part.block && readFromInsideLine(state, part.block.from);
-    const pairs = textPairs(state, tree, scope, part, characters, opened);
+    const pairs = blockTextPairs(state, tree, scope, part, characters);
     // The part as it is first, then moved past the marker characters at its edges, the
     // innermost pair that holds it; an escaped character is text, which it doesn't move past.
     let best: [number, number] | null = null;
@@ -1142,13 +1138,9 @@ const takesPartner = (state: EditorState, span: SyntaxNode, mark: SyntaxNode): b
     const offset = blockText(state, scope, [cut], other.from).length;
     const text = blockText(state, scope, [cut]);
     const found = markdownLanguage.parser.parse(text).resolveInner(offset, 1);
-    const parent = found.parent;
     return (
         found.from === offset &&
         found.to - found.from === other.to - other.from &&
-        parent !== null &&
-        STYLE_NODES.has(parent.name) &&
-        (parent.firstChild?.from === offset || parent.lastChild?.from === offset) &&
-        parent.firstChild?.from !== parent.lastChild?.from
+        isStyleMark(found)
     );
 };

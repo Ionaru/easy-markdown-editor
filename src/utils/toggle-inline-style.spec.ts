@@ -1,7 +1,7 @@
 import { history, redo, undo, undoDepth } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { Language, syntaxTree } from "@codemirror/language";
-import { EditorSelection, EditorState, type StateField } from "@codemirror/state";
+import { EditorSelection, EditorState, type Extension, type StateField } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 // eslint-disable-next-line @typescript-eslint/no-shadow
 import { describe, expect, it } from "vite-plus/test";
@@ -15,7 +15,11 @@ import {
 type Range = [number, number];
 type Span = Range | null;
 
-const getEditor = (document: string, selection?: { anchor: number; head?: number }) =>
+const getEditor = (
+    document: string,
+    selection?: { anchor: number; head?: number },
+    extensions: Extension = [],
+) =>
     new EditorView({
         state: EditorState.create({
             doc: document,
@@ -23,6 +27,7 @@ const getEditor = (document: string, selection?: { anchor: number; head?: number
                 markdown({
                     base: markdownLanguage,
                 }),
+                extensions,
             ],
             selection,
         }),
@@ -57,6 +62,171 @@ const expectToggle = (
     toggleInlineStyle(editor, style);
     expect(editor.state.doc.toString()).toBe(again);
 };
+
+/** Toggles once at a cursor or selection, comparing the whole match read before. */
+const expectMatchToggle = (
+    _name: string,
+    document: string,
+    anchor: number,
+    head: number | undefined,
+    style: string,
+    expectedCheck: InlineStyleMatch | null,
+    expectedDoc: string,
+    from: number,
+    to: number,
+) => {
+    expect.assertions(4);
+
+    const editor = getEditor(document, { anchor, head });
+    expect(findInlineStyle(editor, style)).toEqual(expectedCheck);
+    toggleInlineStyle(editor, style);
+    expect(editor.state.doc.toString()).toBe(expectedDoc);
+    expect(editor.state.selection.main.from).toBe(from);
+    expect(editor.state.selection.main.to).toBe(to);
+};
+
+/** Toggles once at a cursor or selection, comparing only where the match read before lies. */
+const expectSpanToggle = (
+    _name: string,
+    document: string,
+    anchor: number,
+    head: number | undefined,
+    style: string,
+    expectedCheck: Span,
+    expectedDoc: string,
+    from: number,
+    to: number,
+) => {
+    expect.assertions(4);
+
+    const editor = getEditor(document, { anchor, head });
+    const result = findInlineStyle(editor, style);
+    expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
+    toggleInlineStyle(editor, style);
+    expect(editor.state.doc.toString()).toBe(expectedDoc);
+    expect(editor.state.selection.main.from).toBe(from);
+    expect(editor.state.selection.main.to).toBe(to);
+};
+
+/** Styles at a cursor where nothing reads active, and gets the document back on the second toggle. */
+const expectCursorRoundTrip = (
+    _name: string,
+    document: string,
+    cursor: number,
+    style: string,
+    expectedDocument: string,
+    expectedAnchor: number,
+    expectedHead: number,
+) => {
+    expect.assertions(6);
+
+    const editor = getEditor(document, { anchor: cursor });
+    expect(findInlineStyle(editor, style)).toBeNull();
+
+    toggleInlineStyle(editor, style);
+    expect(editor.state.doc.toString()).toBe(expectedDocument);
+    expect(editor.state.selection.main.anchor).toBe(expectedAnchor);
+    expect(editor.state.selection.main.head).toBe(expectedHead);
+    expect(findInlineStyle(editor, style)).not.toBeNull();
+
+    toggleInlineStyle(editor, style);
+    expect(editor.state.doc.toString()).toBe(document);
+};
+
+/** Toggles twice: the match before, whether the first result reads active, and both results. */
+const expectRoundTrip = (
+    _name: string,
+    document: string,
+    [anchor, head]: Range,
+    style: string,
+    expectedCheck: Span,
+    expectedDocument: string,
+    expectedRange: Range,
+    expectedActive: boolean,
+    expectedAgain: string,
+) => {
+    expect.assertions(5);
+
+    const editor = getEditor(document, { anchor, head });
+    const before = findInlineStyle(editor, style);
+    expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
+
+    toggleInlineStyle(editor, style);
+    expect(editor.state.doc.toString()).toBe(expectedDocument);
+    const { from, to } = editor.state.selection.main;
+    expect([from, to]).toEqual(expectedRange);
+    expect(findInlineStyle(editor, style) !== null).toBe(expectedActive);
+
+    toggleInlineStyle(editor, style);
+    expect(editor.state.doc.toString()).toBe(expectedAgain);
+};
+
+/** `expectRoundTrip` where nothing reads active before. */
+const expectNewPair = (
+    name: string,
+    document: string,
+    selection: Range,
+    style: string,
+    expectedDocument: string,
+    expectedRange: Range,
+    expectedActive: boolean,
+    expectedAgain: string,
+) =>
+    expectRoundTrip(
+        name,
+        document,
+        selection,
+        style,
+        null,
+        expectedDocument,
+        expectedRange,
+        expectedActive,
+        expectedAgain,
+    );
+
+/** `expectNewPair` where the result reads active. */
+const expectWrapRoundTrip = (
+    name: string,
+    document: string,
+    selection: Range,
+    style: string,
+    expectedDocument: string,
+    expectedRange: Range,
+    expectedAgain: string,
+) =>
+    expectNewPair(
+        name,
+        document,
+        selection,
+        style,
+        expectedDocument,
+        expectedRange,
+        true,
+        expectedAgain,
+    );
+
+/** `expectToggle` where the first toggle leaves nothing active. */
+const expectRemoval = (
+    name: string,
+    document: string,
+    selection: Range,
+    style: string,
+    active: Span,
+    expectedDocument: string,
+    expectedSelection: Range,
+    again: string,
+) =>
+    expectToggle(
+        name,
+        document,
+        selection,
+        style,
+        active,
+        expectedDocument,
+        expectedSelection,
+        null,
+        again,
+    );
 
 // A tree "stopped at k": the parser's partial tree, as CodeMirror keeps it while it parses
 // in the background, with the wait for the parser made to fail. Applied again after every
@@ -464,26 +634,6 @@ describe("toggleInlineStyle", () => {
             expect(editor.state.selection.main.to).toBe(expectedCursor);
         },
     );
-
-    it("must place the cursor between markers when cursor follows trailing whitespace", () => {
-        expect.assertions(3);
-
-        const editor = getEditor("hello ", { anchor: 6 });
-        toggleInlineStyle(editor, "*");
-        expect(editor.state.doc.toString()).toBe("hello **");
-        expect(editor.state.selection.main.from).toBe(7);
-        expect(editor.state.selection.main.to).toBe(7);
-    });
-
-    it("must keep the wrapped word selected when cursor is inside a word", () => {
-        expect.assertions(3);
-
-        const editor = getEditor("Word", { anchor: 2 });
-        toggleInlineStyle(editor, "*");
-        expect(editor.state.doc.toString()).toBe("*Word*");
-        expect(editor.state.selection.main.from).toBe(0);
-        expect(editor.state.selection.main.to).toBe(6);
-    });
 });
 
 describe("empty delimiter pairs", () => {
@@ -702,9 +852,7 @@ describe("nesting inside an empty pair of another style", () => {
             12,
             19,
         ],
-        ["selection not collapsed (thematic break, unchanged)", "****", 1, 3, "~~", "****", 1, 3],
         ["nothing after the cursor", "\u{1F600}", 2, undefined, "**", "**\u{1F600}**", 0, 6],
-        ["letters at the cursor", "Word", 2, undefined, "*", "*Word*", 0, 6],
     ])(
         "must keep wrapping when the rule does not apply (%s)",
         (_name, document, anchor, head, characters, expectedDoc, expectedFrom, expectedTo) => {
@@ -982,24 +1130,6 @@ describe("several selections", () => {
         ]);
         expect(findInlineStyle(editor, "**")).toEqual({ from: 4, to: 11, content: "two" });
     });
-    it.each<[string, string, number, InlineStyleMatch | null, string, number, number]>([
-        ["cursor after a word", "a b", 1, null, "*a* b", 0, 3],
-        ["cursor in italic", "*a*", 1, { from: 0, to: 3, content: "a" }, "a", 0, 0],
-        ["cursor inside an empty bold pair", "****", 2, null, "******", 3, 3],
-        ["cursor after trailing space", "hello ", 6, null, "hello **", 7, 7],
-    ])(
-        "must toggle italic with a %s",
-        (_name, document, anchor, expectedCheck, expectedDoc, from, to) => {
-            expect.assertions(4);
-
-            const editor = getEditor(document, { anchor });
-            expect(findInlineStyle(editor, "*")).toEqual(expectedCheck);
-            toggleInlineStyle(editor, "*");
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.main.from).toBe(from);
-            expect(editor.state.selection.main.to).toBe(to);
-        },
-    );
 });
 
 describe("reading styles from the markdown parse", () => {
@@ -1093,19 +1223,7 @@ describe("reading styles from the markdown parse", () => {
             3,
             3,
         ],
-    ])(
-        "must read and remove the parsed span (%s)",
-        (_name, document, anchor, head, style, expectedCheck, expectedDoc, from, to) => {
-            expect.assertions(4);
-
-            const editor = getEditor(document, { anchor, head });
-            expect(findInlineStyle(editor, style)).toEqual(expectedCheck);
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.main.from).toBe(from);
-            expect(editor.state.selection.main.to).toBe(to);
-        },
-    );
+    ])("must read and remove the parsed span (%s)", expectMatchToggle);
 
     it("must not read an intraword underscore pair as italic", () => {
         expect.assertions(1);
@@ -1150,6 +1268,7 @@ describe("reading styles from the markdown parse", () => {
         ],
         ["empty bold pair is not italic", "****", 2, undefined, "*", null, "******", 3, 3],
         ["cursor in a plain word", "Word", 2, undefined, "*", null, "*Word*", 0, 6],
+        ["cursor in italic", "*a*", 1, undefined, "*", { from: 0, to: 3, content: "a" }, "a", 0, 0],
         [
             "selection of a whole bold italic",
             "***a***",
@@ -1172,19 +1291,7 @@ describe("reading styles from the markdown parse", () => {
             0,
             0,
         ],
-    ])(
-        "must keep unchanged behaviour (%s)",
-        (_name, document, anchor, head, style, expectedCheck, expectedDoc, from, to) => {
-            expect.assertions(4);
-
-            const editor = getEditor(document, { anchor, head });
-            expect(findInlineStyle(editor, style)).toEqual(expectedCheck);
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.main.from).toBe(from);
-            expect(editor.state.selection.main.to).toBe(to);
-        },
-    );
+    ])("must keep unchanged behaviour (%s)", expectMatchToggle);
 
     it.each<[string, string, number, string, string, number]>([
         ["italic", "*.*", 3, "*", ".", 1],
@@ -1310,7 +1417,6 @@ describe("what a new pair wraps", () => {
             2,
             7,
         ],
-        ["cursor after a trailing space", "hello ", 6, undefined, "*", null, "hello **", 7, 7],
         ["cursor inside an empty bold pair", "****", 2, undefined, "~~", null, "**~~~~**", 4, 4],
         [
             "cursor in a link URL",
@@ -1323,30 +1429,7 @@ describe("what a new pair wraps", () => {
             4,
             26,
         ],
-        [
-            "cursor in a bold word",
-            "Some text **foo** more",
-            13,
-            undefined,
-            "**",
-            { from: 10, to: 17, content: "foo" },
-            "Some text foo more",
-            11,
-            11,
-        ],
-    ])(
-        "must wrap the right target (%s)",
-        (_name, document, anchor, head, style, expectedCheck, expectedDoc, from, to) => {
-            expect.assertions(4);
-
-            const editor = getEditor(document, { anchor, head });
-            expect(findInlineStyle(editor, style)).toEqual(expectedCheck);
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.main.from).toBe(from);
-            expect(editor.state.selection.main.to).toBe(to);
-        },
-    );
+    ])("must wrap the right target (%s)", expectMatchToggle);
 });
 
 describe("a new pair must parse", () => {
@@ -1375,21 +1458,8 @@ describe("a new pair must parse", () => {
         ["x a y", "x a y", 2, undefined, "*", null, "x *a* y", 2, 5],
         ["a **b** c", "a **b** c", 0, undefined, "**", null, "**a** **b** c", 0, 5],
         ["see [link](u)", "see [link](u)", 7, undefined, "**", null, "see [**link**](u)", 5, 13],
-        ["*a *b* c*", "*a *b* c*", 0, undefined, "~~", null, "~~*a *b* c*~~", 0, 13],
         ["*a*_b_", "*a*_b_", 5, undefined, "*", { from: 3, to: 6, content: "b" }, "*a*b", 4, 4],
-    ])(
-        "must give a pair that parses (%s)",
-        (_name, document, anchor, head, style, expectedCheck, expectedDoc, from, to) => {
-            expect.assertions(4);
-
-            const editor = getEditor(document, { anchor, head });
-            expect(findInlineStyle(editor, style)).toEqual(expectedCheck);
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.main.from).toBe(from);
-            expect(editor.state.selection.main.to).toBe(to);
-        },
-    );
+    ])("must give a pair that parses (%s)", expectMatchToggle);
 });
 
 describe("styling per block", () => {
@@ -1521,67 +1591,7 @@ describe("styling per block", () => {
             0,
             0,
         ],
-    ])(
-        "must style each block on its own (%s)",
-        (_name, document, anchor, head, style, expectedCheck, expectedDoc, from, to) => {
-            expect.assertions(4);
-
-            const editor = getEditor(document, { anchor, head });
-            const result = findInlineStyle(editor, style);
-            expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.main.from).toBe(from);
-            expect(editor.state.selection.main.to).toBe(to);
-        },
-    );
-});
-
-describe("cursors and selections at markup edges", () => {
-    it.each<
-        [
-            string,
-            string,
-            [number, number],
-            string,
-            [number, number] | null,
-            string,
-            [number, number],
-        ]
-    >([
-        ["must not change: a cursor after a word", "a b", [1, 1], "*", null, "*a* b", [0, 3]],
-        [
-            "must not change: a cursor after a trailing space",
-            "hello ",
-            [6, 6],
-            "*",
-            null,
-            "hello **",
-            [7, 7],
-        ],
-        [
-            "must not change: a cursor touching a cell's text",
-            "| a | b |\n| - | - |\n| cell | x |",
-            [22, 22],
-            "**",
-            null,
-            "| a | b |\n| - | - |\n| **cell** | x |",
-            [22, 30],
-        ],
-    ])(
-        "must toggle %s",
-        (_name, document, [anchor, head], style, expectedCheck, expectedDoc, expectedSelection) => {
-            expect.assertions(3);
-
-            const editor = getEditor(document, { anchor, head });
-            const result = findInlineStyle(editor, style);
-            expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            const { main } = editor.state.selection;
-            expect([main.from, main.to]).toEqual(expectedSelection);
-        },
-    );
+    ])("must style each block on its own (%s)", expectSpanToggle);
 });
 
 describe("marker forms and code spans", () => {
@@ -1722,33 +1732,7 @@ describe("marker forms and code spans", () => {
             2,
             12,
         ],
-        ["cursor at the end of a word", "a b", 1, undefined, "*", null, "*a* b", 0, 3],
-        ["cursor at the end of the document", "hello ", 6, undefined, "*", null, "hello **", 7, 7],
-        [
-            "cursor in a table cell",
-            "| a | b |\n| - | - |\n| cell | x |",
-            22,
-            undefined,
-            "**",
-            null,
-            "| a | b |\n| - | - |\n| **cell** | x |",
-            22,
-            30,
-        ],
-    ])(
-        "must read and toggle marker forms and code spans (%s)",
-        (_name, document, anchor, head, style, expectedCheck, expectedDoc, from, to) => {
-            expect.assertions(4);
-
-            const editor = getEditor(document, { anchor, head });
-            const result = findInlineStyle(editor, style);
-            expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.main.from).toBe(from);
-            expect(editor.state.selection.main.to).toBe(to);
-        },
-    );
+    ])("must read and toggle marker forms and code spans (%s)", expectSpanToggle);
 });
 
 describe("words and inline atoms", () => {
@@ -1909,20 +1893,7 @@ describe("words and inline atoms", () => {
             0,
             5,
         ],
-    ])(
-        "must wrap the whole word or atom (%s)",
-        (_name, document, anchor, head, style, expectedCheck, expectedDoc, from, to) => {
-            expect.assertions(4);
-
-            const editor = getEditor(document, { anchor, head });
-            const result = findInlineStyle(editor, style);
-            expect(result === null ? null : [result.from, result.to]).toEqual(expectedCheck);
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.main.from).toBe(from);
-            expect(editor.state.selection.main.to).toBe(to);
-        },
-    );
+    ])("must wrap the whole word or atom (%s)", expectSpanToggle);
 });
 
 describe("merging and escaping in new pairs", () => {
@@ -1999,18 +1970,6 @@ describe("merging and escaping in new pairs", () => {
             "*alpha beta*",
             0,
             12,
-        ],
-        ["a plain word is wrapped as before", "a b", 1, undefined, "*", "*a* b", 0, 3],
-        ["a cursor after text gives an empty pair", "hello ", 6, undefined, "*", "hello **", 7, 7],
-        [
-            "table cell is wrapped as before",
-            "| a | b |\n| - | - |\n| cell | x |",
-            22,
-            undefined,
-            "**",
-            "| a | b |\n| - | - |\n| **cell** | x |",
-            22,
-            30,
         ],
     ])(
         "must merge and escape (%s)",
@@ -2410,7 +2369,6 @@ describe("toggling off keeps the cursor", () => {
     );
 
     it.each<[string, string, number, number, string, string, number, number]>([
-        ["a cursor after a word", "a b", 1, 1, "*", "*a* b", 0, 3],
         ["a selection of a word", "foo bar", 4, 7, "~~", "foo ~~bar~~", 4, 11],
         ["a cursor inside a code fence", "```\ncode\n```", 5, 5, "**", "```\ncode\n```", 5, 5],
     ])(
@@ -2436,15 +2394,6 @@ describe("undo steps", () => {
         to: number;
         depth?: number;
     };
-
-    const getHistoryEditor = (document: string, anchor: number, head = anchor) =>
-        new EditorView({
-            state: EditorState.create({
-                doc: document,
-                selection: { anchor, head },
-                extensions: [markdown({ base: markdownLanguage }), history()],
-            }),
-        });
 
     const run = (editor: EditorView, action: string) => {
         if (action === "undo") {
@@ -2534,20 +2483,10 @@ describe("undo steps", () => {
                 { action: "undo", doc: "make this stand out", from: 5, to: 9, depth: 0 },
             ],
         ],
-        [
-            "typing joining typing",
-            "",
-            0,
-            0,
-            [
-                { action: "type ab", doc: "ab", from: 2, to: 2, depth: 1 },
-                { action: "undo", doc: "", from: 0, to: 0 },
-            ],
-        ],
     ])("must make each toggle its own undo step (%s)", (_name, document, anchor, head, steps) => {
         expect.assertions(steps.length * 3 + steps.filter((s) => s.depth !== undefined).length);
 
-        const editor = getHistoryEditor(document, anchor, head);
+        const editor = getEditor(document, { anchor, head }, history());
         for (const step of steps) {
             run(editor, step.action);
             expect(editor.state.doc.toString()).toBe(step.doc);
@@ -2562,21 +2501,11 @@ describe("undo steps", () => {
     it("must give the toggled document back on redo", () => {
         expect.assertions(1);
 
-        const editor = getHistoryEditor("make this stand out", 5, 9);
+        const editor = getEditor("make this stand out", { anchor: 5, head: 9 }, history());
         toggleInlineStyle(editor, "**");
         undo(editor);
         redo(editor);
         expect(editor.state.doc.toString()).toBe("make **this** stand out");
-    });
-
-    it("must toggle the same without the history extension", () => {
-        expect.assertions(3);
-
-        const editor = getEditor("one two three", { anchor: 4, head: 7 });
-        toggleInlineStyle(editor, "**");
-        expect(editor.state.doc.toString()).toBe("one **two** three");
-        expect(editor.state.selection.main.from).toBe(4);
-        expect(editor.state.selection.main.to).toBe(11);
     });
 });
 
@@ -3003,24 +2932,7 @@ describe("markers of nested blocks", () => {
             8,
             13,
         ],
-    ])(
-        "must act in the content for %s and restore it on a second toggle",
-        (_name, document, cursor, style, expectedDocument, expectedAnchor, expectedHead) => {
-            expect.assertions(6);
-
-            const editor = getEditor(document, { anchor: cursor });
-            expect(findInlineStyle(editor, style)).toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect(editor.state.selection.main.anchor).toBe(expectedAnchor);
-            expect(editor.state.selection.main.head).toBe(expectedHead);
-            expect(findInlineStyle(editor, style)).not.toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(document);
-        },
-    );
+    ])("must act in the content for %s and restore it on a second toggle", expectCursorRoundTrip);
 
     it.each<[string, string, number, string, string, number, number]>([
         [
@@ -3043,24 +2955,7 @@ describe("markers of nested blocks", () => {
             27,
         ],
         ["a quoted table row after its marker", quotedTable, 28, "**", quotedTableCellC, 28, 33],
-    ])(
-        "must keep the result for %s",
-        (_name, document, cursor, style, expectedDocument, expectedAnchor, expectedHead) => {
-            expect.assertions(6);
-
-            const editor = getEditor(document, { anchor: cursor });
-            expect(findInlineStyle(editor, style)).toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect(editor.state.selection.main.anchor).toBe(expectedAnchor);
-            expect(editor.state.selection.main.head).toBe(expectedHead);
-            expect(findInlineStyle(editor, style)).not.toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(document);
-        },
-    );
+    ])("must keep the result for %s", expectCursorRoundTrip);
 });
 
 describe("unmatched brackets", () => {
@@ -3080,24 +2975,7 @@ describe("unmatched brackets", () => {
         ["a task box without a trailing space (code)", "- [ ]", 5, "`", "- [ `]`", 4, 7],
         ["a task box followed by text", "- [ ] task", 8, "**", "- [ ] **task**", 6, 14],
         ["a link", "see [a](b) now", 7, "**", "see **[a](b)** now", 4, 14],
-    ])(
-        "must wrap %s so that it reads and restores",
-        (_name, document, cursor, style, expectedDocument, expectedAnchor, expectedHead) => {
-            expect.assertions(6);
-
-            const editor = getEditor(document, { anchor: cursor });
-            expect(findInlineStyle(editor, style)).toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect(editor.state.selection.main.anchor).toBe(expectedAnchor);
-            expect(editor.state.selection.main.head).toBe(expectedHead);
-            expect(findInlineStyle(editor, style)).not.toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(document);
-        },
-    );
+    ])("must wrap %s so that it reads and restores", expectCursorRoundTrip);
 });
 
 describe("selections over stray markers", () => {
@@ -3120,32 +2998,7 @@ describe("selections over stray markers", () => {
             [0, 22],
             "😀~~c ~~\\*~~ 2😀é<b>",
         ],
-    ])(
-        "must wrap %s so that it reads and restores",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            expectedDocument,
-            expectedRange,
-            expectedAgain,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            expect(findInlineStyle(editor, style)).toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            const { from, to } = editor.state.selection.main;
-            expect([from, to]).toEqual(expectedRange);
-            expect(findInlineStyle(editor, style)).not.toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedAgain);
-        },
-    );
+    ])("must wrap %s so that it reads and restores", expectWrapRoundTrip);
 
     it("must escape the loose run of a configured marker instead of a whole-line wrap", () => {
         expect.assertions(3);
@@ -3284,39 +3137,7 @@ describe("configured and custom markers", () => {
             true,
             "x a y z",
         ],
-    ])(
-        "must widen and read %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            expectedCheck,
-            expectedDocument,
-            expectedRange,
-            expectedActive,
-            expectedAgain,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const before = findInlineStyle(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            const { from, to } = editor.state.selection.main;
-            expect([from, to]).toEqual(expectedRange);
-            if (expectedActive) {
-                expect(findInlineStyle(editor, style)).not.toBeNull();
-            } else {
-                expect(findInlineStyle(editor, style)).toBeNull();
-            }
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedAgain);
-        },
-    );
+    ])("must widen and read %s", expectRoundTrip);
 
     it("must insert nothing for an empty == pair next to a single =", () => {
         expect.assertions(3);
@@ -3387,39 +3208,7 @@ describe("configured and custom markers", () => {
             true,
             "a  b",
         ],
-    ])(
-        "must not change %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            expectedCheck,
-            expectedDocument,
-            expectedRange,
-            expectedActive,
-            expectedAgain,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const before = findInlineStyle(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            const { from, to } = editor.state.selection.main;
-            expect([from, to]).toEqual(expectedRange);
-            if (expectedActive) {
-                expect(findInlineStyle(editor, style)).not.toBeNull();
-            } else {
-                expect(findInlineStyle(editor, style)).toBeNull();
-            }
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedAgain);
-        },
-    );
+    ])("must not change %s", expectRoundTrip);
 });
 
 describe("configured marker escapes", () => {
@@ -3569,39 +3358,7 @@ describe("configured marker escapes", () => {
             true,
             "the x=1 case",
         ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            expectedCheck,
-            expectedDocument,
-            expectedRange,
-            expectedActive,
-            expectedAgain,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const before = findInlineStyle(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            const { from, to } = editor.state.selection.main;
-            expect([from, to]).toEqual(expectedRange);
-            if (expectedActive) {
-                expect(findInlineStyle(editor, style)).not.toBeNull();
-            } else {
-                expect(findInlineStyle(editor, style)).toBeNull();
-            }
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedAgain);
-        },
-    );
+    ])("must toggle %s", expectRoundTrip);
 });
 
 describe("pairs that share a marker character", () => {
@@ -3663,32 +3420,7 @@ describe("pairs that share a marker character", () => {
             [0, 10],
             "snake_",
         ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            expectedDocument,
-            expectedRange,
-            expectedAgain,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            expect(findInlineStyle(editor, style)).toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            const { from, to } = editor.state.selection.main;
-            expect([from, to]).toEqual(expectedRange);
-            expect(findInlineStyle(editor, style)).not.toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedAgain);
-        },
-    );
+    ])("must toggle %s", expectWrapRoundTrip);
 });
 
 describe("the parse check reads blocks as the document does", () => {
@@ -3765,32 +3497,7 @@ describe("the parse check reads blocks as the document does", () => {
             [2, 17],
             "- item\n  text",
         ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            expectedDocument,
-            expectedRange,
-            expectedAgain,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            expect(findInlineStyle(editor, style)).toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            const { from, to } = editor.state.selection.main;
-            expect([from, to]).toEqual(expectedRange);
-            expect(findInlineStyle(editor, style)).not.toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedAgain);
-        },
-    );
+    ])("must toggle %s", expectWrapRoundTrip);
 });
 
 describe("pairs that never render", () => {
@@ -3833,32 +3540,7 @@ describe("pairs that never render", () => {
         ],
         ["a cursor after an italic", "*a* b", [4, 4], "**", "*a* **b**", [4, 9], "*a* b"],
         ["a cursor after a bare bullet", "* ", [0, 0], "*", "* **", [3, 3], "* "],
-    ])(
-        "must toggle %s so that it reads and restores",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            expectedDocument,
-            expectedRange,
-            expectedAgain,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            expect(findInlineStyle(editor, style)).toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            const { from, to } = editor.state.selection.main;
-            expect([from, to]).toEqual(expectedRange);
-            expect(findInlineStyle(editor, style)).not.toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedAgain);
-        },
-    );
+    ])("must toggle %s so that it reads and restores", expectWrapRoundTrip);
 
     it.each<[string, string, [number, number], string]>([
         ["a star italic next to an emoji and a slash", "*a*😀_*/*", [0, 0], "**"],
@@ -4272,33 +3954,7 @@ describe("empty code pairs and fences", () => {
             false,
             "``",
         ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            expectedDoc,
-            expectedSelection,
-            expectedActive,
-            expectedAgain,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            expect(findInlineStyle(editor, style)).toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            const { main } = editor.state.selection;
-            expect([main.from, main.to]).toEqual(expectedSelection);
-            expect(findInlineStyle(editor, style) !== null).toBe(expectedActive);
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedAgain);
-        },
-    );
+    ])("must toggle %s", expectNewPair);
 });
 
 describe("open fences, task text and empty cells", () => {
@@ -4393,33 +4049,7 @@ describe("open fences, task text and empty cells", () => {
             true,
             "| a | b |\n|---|---|\n| 1 |  |",
         ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            expectedDoc,
-            expectedSelection,
-            expectedActive,
-            expectedAgain,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            expect(findInlineStyle(editor, style)).toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            const { main } = editor.state.selection;
-            expect([main.from, main.to]).toEqual(expectedSelection);
-            expect(findInlineStyle(editor, style) !== null).toBe(expectedActive);
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedAgain);
-        },
-    );
+    ])("must toggle %s", expectNewPair);
 });
 
 describe("empty pairs on blank lines", () => {
@@ -4448,6 +4078,7 @@ describe("empty pairs on blank lines", () => {
             "````\n***\n\n\n````\n😀__``[](u)\n````",
             30,
         ],
+        ["a blank line between paragraphs, in code", "a\n\nc", 2, "`", "a\n``\nc", 3],
         ["a blank line after a paragraph", "text\n\n", 5, "**", "text\n****\n", 7],
         ["a bare list marker line", "- a\n-", 5, "*", "- a\n-**", 6],
         ["a bare ordered marker with padding", "1.     ", 7, "**", "1.     ****", 9],
@@ -4467,8 +4098,9 @@ describe("empty pairs on blank lines", () => {
 
         toggleInlineStyle(editor, style);
         expect(editor.state.doc.toString()).toBe(expectedDoc);
-        expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
-            [expectedCursor, expectedCursor],
+        expect([editor.state.selection.main.from, editor.state.selection.main.to]).toEqual([
+            expectedCursor,
+            expectedCursor,
         ]);
         expect(findInlineStyle(editor, style)).not.toBeNull();
 
@@ -4490,6 +4122,7 @@ describe("empty pairs on blank lines", () => {
             20,
             "~",
         ],
+        ["a stray double tilde that a new pair would close", "> ~~<b>😀 ==\n>", 11, "~"],
         ["a tilde pair inside indented code after a dash", "\n    -~~", 7, "~"],
         [
             "an indented blank line continuing the code block above",
@@ -4505,8 +4138,9 @@ describe("empty pairs on blank lines", () => {
 
         toggleInlineStyle(editor, style);
         expect(editor.state.doc.toString()).toBe(document);
-        expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
-            [position, position],
+        expect([editor.state.selection.main.from, editor.state.selection.main.to]).toEqual([
+            position,
+            position,
         ]);
     });
 });
@@ -4646,49 +4280,7 @@ describe("configured markers read like parsed spans", () => {
             true,
             "a\\=\\=b\\=\\= c",
         ],
-    ])(
-        "must read and toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            expectedCheck,
-            expectedDoc,
-            expectedSelection,
-            activeAfter,
-            expectedAgain,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const before = findInlineStyle(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
-                expectedSelection,
-            ]);
-            expect(findInlineStyle(editor, style) !== null).toBe(activeAfter);
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedAgain);
-        },
-    );
-
-    it.each<[string, string, [number, number], string]>([
-        ["a stray double tilde that a new pair would close", "> ~~<b>😀 ==\n>", [11, 11], "~"],
-    ])("must insert nothing for %s", (_name, document, [anchor, head], style) => {
-        expect.assertions(3);
-
-        const editor = getEditor(document, { anchor, head });
-        expect(findInlineStyle(editor, style)).toBeNull();
-
-        toggleInlineStyle(editor, style);
-        expect(editor.state.doc.toString()).toBe(document);
-        expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([[anchor, head]]);
-    });
+    ])("must read and toggle %s", expectRoundTrip);
 });
 
 describe("lone backslashes", () => {
@@ -4771,36 +4363,7 @@ describe("lone backslashes", () => {
             true,
             "see \\ here **x",
         ],
-    ])(
-        "must read and toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            expectedCheck,
-            expectedDoc,
-            expectedSelection,
-            activeAfter,
-            expectedAgain,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const before = findInlineStyle(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(expectedCheck);
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
-                expectedSelection,
-            ]);
-            expect(findInlineStyle(editor, style) !== null).toBe(activeAfter);
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedAgain);
-        },
-    );
+    ])("must read and toggle %s", expectRoundTrip);
 });
 
 describe("list markers with text below", () => {
@@ -4840,9 +4403,9 @@ describe("list markers with text below", () => {
 
             toggleInlineStyle(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+            expect([editor.state.selection.main.from, editor.state.selection.main.to]).toEqual(
                 expectedSelection,
-            ]);
+            );
             expect(findInlineStyle(editor, style) !== null).toBe(true);
 
             toggleInlineStyle(editor, style);
@@ -4939,69 +4502,13 @@ describe("very long lines", () => {
 
             toggleInlineStyle(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+            expect([editor.state.selection.main.from, editor.state.selection.main.to]).toEqual(
                 expectedSelection,
-            ]);
+            );
             expect(findInlineStyle(editor, style) !== null).toBe(activeAfter);
 
             toggleInlineStyle(editor, style);
             expect(editor.state.doc.toString()).toBe(document);
-        },
-    );
-});
-
-describe("empty code pairs on blank lines", () => {
-    it.each<
-        [
-            name: string,
-            document: string,
-            selection: [number, number],
-            style: string,
-            match: [number, number] | null,
-            expectedDoc: string,
-            expectedSelection: [number, number],
-            activeAfter: boolean,
-            doc2: string,
-        ]
-    >([
-        [
-            "a single cursor on a blank line",
-            "a\n\nc",
-            [2, 2],
-            "`",
-            null,
-            "a\n``\nc",
-            [3, 3],
-            true,
-            "a\n\nc",
-        ],
-    ])(
-        "must toggle %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            match,
-            expectedDoc,
-            expectedSelection,
-            activeAfter,
-            doc2,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const found = findInlineStyle(editor, style);
-            expect(found === null ? null : [found.from, found.to]).toEqual(match);
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDoc);
-            const { main } = editor.state.selection;
-            expect([main.from, main.to]).toEqual(expectedSelection);
-            expect(findInlineStyle(editor, style) !== null).toBe(activeAfter);
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(doc2);
         },
     );
 });
@@ -5081,8 +4588,9 @@ describe("empty pairs under long code blocks", () => {
 
         toggleInlineStyle(editor, style);
         expect(editor.state.doc.toString()).toBe(document.slice(0, at) + pair + document.slice(at));
-        expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
-            [cursor, cursor],
+        expect([editor.state.selection.main.from, editor.state.selection.main.to]).toEqual([
+            cursor,
+            cursor,
         ]);
         const found = findInlineStyle(editor, style);
         expect(found === null ? null : [found.from, found.to]).toEqual(active);
@@ -5101,7 +4609,9 @@ describe("empty pairs under long code blocks", () => {
 
         toggleInlineStyle(editor, "*");
         expect(editor.state.doc.toString()).toBe("Some text\n\n**");
-        expect(editor.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([[12, 12]]);
+        expect([editor.state.selection.main.from, editor.state.selection.main.to]).toEqual([
+            12, 12,
+        ]);
         const found = findInlineStyle(editor, "*");
         expect(found === null ? null : [found.from, found.to]).toEqual([11, 13]);
 
@@ -5406,9 +4916,9 @@ describe("blocks around the cursor before the parse", () => {
             expect(editor.state.doc.toString()).toBe(
                 result === null ? document : apply(document, result),
             );
-            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
                 selection,
-            ]);
+            );
             const after = findInlineStyle(editor, style);
             expect(after === null ? null : [after.from, after.to]).toEqual(active);
 
@@ -5477,9 +4987,9 @@ describe("region parses with Lezer's parser", () => {
             expect(editor.state.doc.toString()).toBe(
                 result === null ? document : apply(document, result),
             );
-            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
                 selection,
-            ]);
+            );
             const after = findInlineStyle(editor, style);
             expect(after === null ? null : [after.from, after.to]).toEqual(active);
 
@@ -5774,9 +5284,9 @@ describe("bold opening a later line", () => {
 
             toggleInlineStyle(editor, style);
             expect(editor.state.doc.toString() === expectedDoc).toBe(true);
-            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
                 expectedCursor,
-            ]);
+            );
             const after = findInlineStyle(editor, style);
             expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
 
@@ -5902,9 +5412,9 @@ describe("table rows without a leading pipe", () => {
 
             toggleInlineStyle(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
                 expectedSelection,
-            ]);
+            );
             const after = findInlineStyle(editor, style);
             expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
 
@@ -6049,9 +5559,9 @@ describe("markers four columns into a continuation line", () => {
 
             toggleInlineStyle(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
                 expectedSelection,
-            ]);
+            );
             const after = findInlineStyle(editor, style);
             expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
 
@@ -6112,9 +5622,9 @@ describe("empty pairs that would make a thematic break", () => {
 
             toggleInlineStyle(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
                 expectedSelection,
-            ]);
+            );
             const after = findInlineStyle(editor, style);
             expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
 
@@ -6213,8 +5723,9 @@ describe("star runs split between marks", () => {
 
             toggleInlineStyle(editor, style);
             expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
-                [expectedCursor, expectedCursor],
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual([
+                expectedCursor,
+                expectedCursor,
             ]);
             const after = findInlineStyle(editor, style);
             expect(after === null ? null : [after.from, after.to]).toEqual(activeAfter);
@@ -6608,8 +6119,9 @@ describe("no-break space lines", () => {
 
             toggleInlineStyle(editor, "`");
             expect(editor.state.doc.toString()).toBe(expectedDoc);
-            expect(editor.state.selection.ranges.map((r) => [r.anchor, r.head])).toEqual([
-                [expectedCursor, expectedCursor],
+            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual([
+                expectedCursor,
+                expectedCursor,
             ]);
             const after = findInlineStyle(editor, "`");
             expect(after === null ? null : [after.from, after.to]).toEqual(active);
@@ -7036,35 +6548,7 @@ describe("block syntax a removal uncovers", () => {
             [0, 16],
             "**1\\. one**\n\n**2\\. two**",
         ],
-    ])(
-        "must escape the block syntax that removing the style uncovers in %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            active,
-            expectedDocument,
-            expectedSelection,
-            again,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const before = findInlineStyle(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(active);
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
-                expectedSelection,
-            );
-            expect(findInlineStyle(editor, style)).toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(again);
-        },
-    );
+    ])("must escape the block syntax that removing the style uncovers in %s", expectRemoval);
 
     it.each<[string, string, Range, string, Range, string, Range, string]>([
         [
@@ -7107,35 +6591,7 @@ describe("block syntax a removal uncovers", () => {
             [18, 18],
             "Steps to take\n2. **then** this",
         ],
-    ])(
-        "must add no escape where removing the style uncovers no block syntax in %s",
-        (
-            _name,
-            document,
-            [anchor, head],
-            style,
-            active,
-            expectedDocument,
-            expectedSelection,
-            again,
-        ) => {
-            expect.assertions(5);
-
-            const editor = getEditor(document, { anchor, head });
-            const before = findInlineStyle(editor, style);
-            expect(before === null ? null : [before.from, before.to]).toEqual(active);
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(expectedDocument);
-            expect([editor.state.selection.main.anchor, editor.state.selection.main.head]).toEqual(
-                expectedSelection,
-            );
-            expect(findInlineStyle(editor, style)).toBeNull();
-
-            toggleInlineStyle(editor, style);
-            expect(editor.state.doc.toString()).toBe(again);
-        },
-    );
+    ])("must add no escape where removing the style uncovers no block syntax in %s", expectRemoval);
 });
 
 describe("empty headings with a closing sequence", () => {

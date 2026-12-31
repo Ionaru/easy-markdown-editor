@@ -109,20 +109,28 @@ export const STYLE_NODES = new Set([
     "InlineCode",
 ]);
 
+/** A styled node's two markers, its first and last child; null when it doesn't have both. */
+export const markPair = (node: SyntaxNode): Pair | null => {
+    const open = node.firstChild;
+    const close = node.lastChild;
+    if (!open || !close || open.from === close.from) return null;
+    return { open: { from: open.from, to: open.to }, close: { from: close.from, to: close.to } };
+};
+
 /** The marker pair of a styled node, or null when the node isn't styled with these markers. */
 export const stylePair = (
     state: EditorState,
     node: SyntaxNode,
     characters: string,
 ): Pair | null => {
-    if (!STYLE_NODES.has(node.name)) return null;
-    const open = node.firstChild;
-    const close = node.lastChild;
-    if (!open || !close || open.from === close.from) return null;
     const style = styleOf(characters);
     if (!style || NODE_STYLES[node.name] !== style) return null;
-    if (state.sliceDoc(close.from, close.to) !== state.sliceDoc(open.from, open.to)) return null;
-    return { open: { from: open.from, to: open.to }, close: { from: close.from, to: close.to } };
+    const pair = markPair(node);
+    if (!pair) return null;
+    const { open, close } = pair;
+    return state.sliceDoc(close.from, close.to) === state.sliceDoc(open.from, open.to)
+        ? pair
+        : null;
 };
 
 /** Nodes whose text is literal: marker text inside them is no marker. */
@@ -199,7 +207,7 @@ export const markerTextPairs = (
  * Calls `enter` on every node that overlaps or touches the span, outer before inner, like
  * `tree.iterate` with `from` and `to`; `enter` returns false to skip a node's children. It steps
  * only through the children that reach the span: the inline nodes of a long paragraph are all
- * children of one node, which `iterate` visits one by one for every cursor.
+ * children of one node, which `iterate` visits one by one on every update.
  */
 export const eachNodeIn = (
     tree: Tree,
@@ -362,7 +370,7 @@ const scanTextPairs = (
         return false;
     });
     // A continuation line's prefix (quote markers, indentation) is no inline text: blanked, the
-    // line's text follows whitespace, as in a parse of the content alone (`wrapsRender`). A deep
+    // line's text follows whitespace, as in a parse of the content alone (`wrapRenders`). A deep
     // `>` is text (`quotePrefix`).
     const text = state.sliceDoc(scope.from, scope.to).replace(/\n[ \t>]*/g, (head, at: number) => {
         const start = scope.from + at + 1;
@@ -377,6 +385,9 @@ const scanTextPairs = (
 
 /** A change to the document: `from`..`to` replaced with `insert`. */
 export type Edit = Span & { insert: string };
+
+/** The edit that puts a backslash before a position. */
+export const escapeAt = (at: number): Edit => ({ from: at, to: at, insert: "\\" });
 
 /** The document's text from `from` to `to` with the edits in it made, in order of position. */
 export const sliceEdited = (
@@ -432,18 +443,20 @@ export const atomAround = (tree: Tree, position: number): Span | null => {
     return null;
 };
 
-/** A style's opening or closing marker that holds the position strictly inside it. */
-export const isMarkNode = (node: SyntaxNode, position: number): boolean => {
+/** A style's opening or closing marker. */
+export const isStyleMark = (node: SyntaxNode): boolean => {
     const span = node.parent;
     return (
-        node.from < position &&
-        position < node.to &&
         span !== null &&
         STYLE_NODES.has(span.name) &&
         (span.firstChild?.from === node.from || span.lastChild?.from === node.from) &&
         span.firstChild?.from !== span.lastChild?.from
     );
 };
+
+/** A style's opening or closing marker that holds the position strictly inside it. */
+export const isMarkNode = (node: SyntaxNode, position: number): boolean =>
+    node.from < position && position < node.to && isStyleMark(node);
 
 /**
  * The part of a node a new pair may sit in without cutting it: a style's content between its
@@ -456,7 +469,6 @@ export const nestableContent = (node: SyntaxNode): Span | null => {
         const [open, close] = marks;
         return open && close ? { from: open.to, to: close.from } : null;
     }
-    const open = node.firstChild;
-    const close = node.lastChild;
-    return open && close && open.from !== close.from ? { from: open.to, to: close.from } : null;
+    const pair = markPair(node);
+    return pair && { from: pair.open.to, to: pair.close.from };
 };
